@@ -10,7 +10,7 @@ on:
 
 jobs:
   check-commit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     name: check conventional commit compliance
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +24,7 @@ jobs:
 
   build:
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
     - uses: actions/checkout@v4
@@ -61,7 +61,7 @@ jobs:
 
   e2e:
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Slow, so not on every push to a feature branch
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
 
@@ -103,7 +103,7 @@ jobs:
 
   coverage:
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [build, e2e]
     if: github.event_name == 'pull_request'
 
@@ -145,7 +145,7 @@ jobs:
 
   deploy:
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [build, e2e]
 
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
