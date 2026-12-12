@@ -37,6 +37,7 @@ jobs:
       # Separate key per job: the e2e job runs with -DskipTests and never needs the install plugin,
       # so a shared cache saved by it lacks artifacts the build job needs (and a key hit is never re-saved).
       # restore-keys keeps most of the repository on a pom.xml change, so only the delta comes from Maven Central.
+      # The setup-java-* fallback reuses the old setup-java cache from main while the new keys are still cold.
       uses: actions/cache@v4
       with:
         path: ~/.m2/repository
@@ -44,6 +45,7 @@ jobs:
         restore-keys: |
           maven-build-${{ runner.os }}-
           maven-
+          setup-java-${{ runner.os }}-
     - name: Cache Playwright browsers
       uses: actions/cache@v4
       with:
@@ -86,6 +88,7 @@ jobs:
       # Separate key per job: the e2e job runs with -DskipTests and never needs the install plugin,
       # so a shared cache saved by it lacks artifacts the build job needs (and a key hit is never re-saved).
       # restore-keys keeps most of the repository on a pom.xml change, so only the delta comes from Maven Central.
+      # The setup-java-* fallback reuses the old setup-java cache from main while the new keys are still cold.
       uses: actions/cache@v4
       with:
         path: ~/.m2/repository
@@ -93,6 +96,7 @@ jobs:
         restore-keys: |
           maven-e2e-${{ runner.os }}-
           maven-
+          setup-java-${{ runner.os }}-
     - name: Cache Playwright browsers
       uses: actions/cache@v4
       with:
