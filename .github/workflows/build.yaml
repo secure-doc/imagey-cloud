@@ -33,7 +33,17 @@ jobs:
       with:
         java-version: '17'
         distribution: 'temurin'
-        cache: maven
+    - name: Cache Maven repository
+      # Separate key per job: the e2e job runs with -DskipTests and never needs the install plugin,
+      # so a shared cache saved by it lacks artifacts the build job needs (and a key hit is never re-saved).
+      # restore-keys keeps most of the repository on a pom.xml change, so only the delta comes from Maven Central.
+      uses: actions/cache@v4
+      with:
+        path: ~/.m2/repository
+        key: maven-build-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+        restore-keys: |
+          maven-build-${{ runner.os }}-
+          maven-
     - name: Cache Playwright browsers
       uses: actions/cache@v4
       with:
@@ -72,7 +82,17 @@ jobs:
       with:
         java-version: '17'
         distribution: 'temurin'
-        cache: maven
+    - name: Cache Maven repository
+      # Separate key per job: the e2e job runs with -DskipTests and never needs the install plugin,
+      # so a shared cache saved by it lacks artifacts the build job needs (and a key hit is never re-saved).
+      # restore-keys keeps most of the repository on a pom.xml change, so only the delta comes from Maven Central.
+      uses: actions/cache@v4
+      with:
+        path: ~/.m2/repository
+        key: maven-e2e-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+        restore-keys: |
+          maven-e2e-${{ runner.os }}-
+          maven-
     - name: Cache Playwright browsers
       uses: actions/cache@v4
       with:
