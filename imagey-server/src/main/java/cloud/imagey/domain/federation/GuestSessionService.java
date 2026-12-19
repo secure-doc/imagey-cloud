@@ -30,6 +30,7 @@ import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
 import cloud.imagey.domain.token.TokenService.TokenType;
 import cloud.imagey.domain.user.DomainName;
+import cloud.imagey.domain.user.RegistrationSettings;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserId;
 import cloud.imagey.domain.user.UserMappingService;
@@ -59,6 +60,8 @@ public class GuestSessionService {
     private ForeignUserMappingService foreignUserMappingService;
     @Inject
     private ContactRepository contactRepository;
+    @Inject
+    private RegistrationSettings registrationSettings;
 
     public Session establish(VerifiedAssertion assertion, Optional<Token> invitationToken) {
         UserId guest = invitationToken.isPresent() ? redeemInvitation(assertion, invitationToken.get()) : renew(assertion);
@@ -73,6 +76,10 @@ public class GuestSessionService {
     }
 
     private UserId redeemInvitation(VerifiedAssertion assertion, Token invitationToken) {
+        // Checked on redemption (ADR 0025): a link issued before the switch to "closed" admits no new guest.
+        if (!registrationSettings.allowsInvitations()) {
+            throw new InvalidAssertion("invitations are off");
+        }
         DecodedToken invitation = tokenService.decode(invitationToken)
             .filter(token -> token.isOfType(TokenType.INVITATION))
             .orElseThrow(() -> new InvalidAssertion("invitation token invalid"));

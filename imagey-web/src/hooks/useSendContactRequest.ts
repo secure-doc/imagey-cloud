@@ -2,7 +2,10 @@ import { useState } from "react";
 import { cryptoService } from "../authentication/CryptoService";
 import { UserId } from "../authentication/UserId";
 import { JsonWebKeyPair, Settings } from "../contexts/AuthenticationContext";
-import { contactRepository } from "../contact/ContactRepository";
+import {
+  contactRepository,
+  InvitationsClosedError,
+} from "../contact/ContactRepository";
 import { contactService } from "../contact/ContactService";
 import { PublicProfile } from "../profile/PublicProfile";
 import { publicProfileService } from "../profile/publicProfileService";
@@ -24,9 +27,22 @@ export function useSendContactRequest(
   namePrompt: PublicProfile | undefined;
   confirmDisplayName: (name: string) => Promise<void>;
   cancelDisplayName: () => void;
+  invitationsClosed: boolean;
+  dismissInvitationsClosed: () => void;
 } {
   const [pendingInviteeEmail, setPendingInviteeEmail] = useState<string>();
   const [namePrompt, setNamePrompt] = useState<PublicProfile>();
+  const [invitationsClosed, setInvitationsClosed] = useState(false);
+
+  const handleFailure = (error: unknown) => {
+    if (error instanceof InvitationsClosedError) {
+      setPendingInviteeEmail(undefined);
+      setNamePrompt(undefined);
+      setInvitationsClosed(true);
+      return;
+    }
+    console.error("Failed to send contact request", error);
+  };
 
   const send = async (inviteeEmail: string, publicProfile: PublicProfile) => {
     if (!mainKeyPair) {
@@ -71,7 +87,7 @@ export function useSendContactRequest(
         setNamePrompt(publicProfile);
       }
     } catch (error) {
-      console.error("Failed to send contact request", error);
+      handleFailure(error);
     }
   };
 
@@ -96,7 +112,7 @@ export function useSendContactRequest(
       setNamePrompt(publicProfile);
       await send(pendingInviteeEmail, publicProfile);
     } catch (error) {
-      console.error("Failed to send contact request", error);
+      handleFailure(error);
     }
   };
 
@@ -108,5 +124,7 @@ export function useSendContactRequest(
       setPendingInviteeEmail(undefined);
       setNamePrompt(undefined);
     },
+    invitationsClosed,
+    dismissInvitationsClosed: () => setInvitationsClosed(false),
   };
 }

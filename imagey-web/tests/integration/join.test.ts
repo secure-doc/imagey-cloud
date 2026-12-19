@@ -113,6 +113,19 @@ test("an address with umlauts is shown as it is", async ({ page }) => {
   await expect(page.getByText("jürgen@müller.de")).toBeVisible();
 });
 
+test("a link the server refuses ends here with a hint", async ({ page }) => {
+  await ownKey(page, 200);
+  await page.goto("/join#error=registration-closed");
+  await expect(page.getByText(/by invitation only/)).toBeVisible();
+
+  await page.goto("/join#error=invitations-closed");
+  await page.reload();
+  await expect(
+    page.getByText("New users cannot be invited on this server."),
+  ).toBeVisible();
+  await expect(page.getByText("Invalid invitation link")).not.toBeVisible();
+});
+
 test("an undecodable token only hides the address", async ({ page }) => {
   await ownKey(page, 404, {});
 

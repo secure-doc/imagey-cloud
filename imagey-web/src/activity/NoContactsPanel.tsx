@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import ContactRequestDialog from "../contact/ContactRequestDialog";
 import DisplayNamePrompt from "../contact/DisplayNamePrompt";
+import InvitationsClosedDialog from "../contact/InvitationsClosedDialog";
 import { useAuthentication } from "../contexts/AuthenticationContext";
 import { useSendContactRequest } from "../hooks/useSendContactRequest";
 import { getAppName } from "../utils/appName";
@@ -15,14 +16,20 @@ export default function NoContactsPanel({ className }: { className?: string }) {
   const mainKeyPair = authentication.keyPairs?.mainKeyPair;
   const settings = authentication.settings;
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const { requestContact, namePrompt, confirmDisplayName, cancelDisplayName } =
-    useSendContactRequest(
-      user,
-      authentication.email,
-      mainKeyPair,
-      settings,
-      () => setIsDialogOpen(false),
-    );
+  const {
+    requestContact,
+    namePrompt,
+    confirmDisplayName,
+    cancelDisplayName,
+    invitationsClosed,
+    dismissInvitationsClosed,
+  } = useSendContactRequest(
+    user,
+    authentication.email,
+    mainKeyPair,
+    settings,
+    () => setIsDialogOpen(false),
+  );
 
   return (
     <>
@@ -65,6 +72,9 @@ export default function NoContactsPanel({ className }: { className?: string }) {
           onConfirm={confirmDisplayName}
           onCancel={cancelDisplayName}
         />
+      )}
+      {invitationsClosed && (
+        <InvitationsClosedDialog onClose={dismissInvitationsClosed} />
       )}
     </>
   );

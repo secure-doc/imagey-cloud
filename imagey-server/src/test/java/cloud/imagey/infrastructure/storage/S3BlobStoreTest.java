@@ -113,7 +113,7 @@ class S3BlobStoreTest extends BlobStoreContractTest {
     // subclass's own @BeforeEach methods, so a sibling @BeforeEach here would still see a null client.
     @Override
     protected BlobStore createStore() {
-        client = S3Client.builder()
+        client = BlobStoreProducer.withS3CompatibleChecksums(S3Client.builder())
             .endpointOverride(URI.create("http://" + MINIO.getHost() + ":" + MINIO.getMappedPort(MINIO_PORT)))
             .region(Region.US_EAST_1)
             .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(ACCESS_KEY, SECRET_KEY)))

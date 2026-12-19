@@ -25,6 +25,8 @@ import jakarta.inject.Inject;
 
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
+import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
@@ -81,13 +83,27 @@ public class BlobStoreProducer {
     }
 
     private S3Client s3Client() {
-        S3ClientBuilder builder = S3Client.builder()
+        S3ClientBuilder builder = withS3CompatibleChecksums(S3Client.builder())
             .region(Region.of(require(s3Region, "storage.s3.region")))
             .forcePathStyle(s3PathStyleAccess);
         if (!s3Endpoint.isBlank()) {
             builder.endpointOverride(URI.create(s3Endpoint));
         }
         return builder.build();
+    }
+
+    /**
+     * Since SDK 2.30 the client by default adds a CRC32 checksum to every upload as an aws-chunked trailer
+     * and validates checksums on every download. Not every S3-compatible provider accepts that: IONOS
+     * Object Storage documents uploads failing with {@code InvalidTrailer} (ADR 0023). {@code
+     * WHEN_REQUIRED} restores the pre-2.30 behaviour - checksums only where an operation requires one -
+     * which every provider handles; TLS still protects the payload in transit.
+     * Package-private so S3BlobStoreTest runs the storage contract against exactly this configuration.
+     */
+    static S3ClientBuilder withS3CompatibleChecksums(S3ClientBuilder builder) {
+        return builder
+            .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
+            .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED);
     }
 
     private static String require(String value, String property) {

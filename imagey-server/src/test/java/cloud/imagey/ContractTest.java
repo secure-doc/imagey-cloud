@@ -65,6 +65,8 @@ import cloud.imagey.domain.mail.Email;
 import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
 import cloud.imagey.domain.user.DeviceId;
+import cloud.imagey.domain.user.RegistrationMode;
+import cloud.imagey.domain.user.RegistrationSettings;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserId;
 import cloud.imagey.infrastructure.common.KeyFileCrypto;
@@ -106,6 +108,8 @@ public class ContractTest {
     private KeyFileCrypto keyFileCrypto;
     @Inject
     private RolesFilter rolesFilter;
+    @Inject
+    private RegistrationSettings registrationSettings;
 
     private TokenState tokenState = VALID_TOKEN;
     private User user;
@@ -115,6 +119,8 @@ public class ContractTest {
     @BeforeEach
     void before(PactVerificationContext context) throws IOException {
         sessionDevice = Optional.empty();
+        // Interactions run against an open server unless a provider state says otherwise.
+        registrationSettings.useMode(RegistrationMode.OPEN);
         // The data directory is reset below, but RolesFilter caches positive membership decisions:
         // without this, a grant from an earlier interaction ("Mary has shared a document with
         // alice") would leak into later ones, depending on the order the pact lists them in.
@@ -396,6 +402,16 @@ public class ContractTest {
             // {"name":"Bill","email":"bill@imagey.cloud"}, encrypted for mary@imagey.cloud (ADR 0016).
             + "\"contactInfo\":\"Yk3/WwuoCnnHaA3q3UOgYNIvqbTVFEnBYIRUhTjMZ8ZokKTXo0toexHtRJRgm0+woiZYNs3/Rb4WQL6qS8dlKW4olQYgL44=\"}",
             UTF_8);
+    }
+
+    @State("registration mode is invite")
+    void registrationModeIsInvite() {
+        registrationSettings.useMode(RegistrationMode.INVITE);
+    }
+
+    @State("registration mode is closed")
+    void registrationModeIsClosed() {
+        registrationSettings.useMode(RegistrationMode.CLOSED);
     }
 
     // Restores the exact fixture @BeforeEach normally excludes by default (see above) - settings

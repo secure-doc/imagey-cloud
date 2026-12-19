@@ -32,6 +32,7 @@ import jakarta.inject.Inject;
 
 import org.apache.meecrowave.junit5.MonoMeecrowaveConfig;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,8 @@ import cloud.imagey.domain.mail.Email;
 import cloud.imagey.domain.token.DecodedToken;
 import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
+import cloud.imagey.domain.user.RegistrationMode;
+import cloud.imagey.domain.user.RegistrationSettings;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserId;
 import cloud.imagey.domain.user.UserMappingService;
@@ -68,6 +71,8 @@ public class GuestSessionServiceTest {
     private ContactRepository contactRepository;
     @Inject
     private TokenService tokenService;
+    @Inject
+    private RegistrationSettings registrationSettings;
 
     private Email bob;
 
@@ -141,6 +146,36 @@ public class GuestSessionServiceTest {
         assertThat(contactRepository.getContactExchange(UserFactory.mary(), placeholder)).isEmpty();
     }
 
+    @AfterEach
+    void restoreMode() {
+        registrationSettings.useMode(RegistrationMode.OPEN);
+    }
+
+    @Test
+    @DisplayName("In mode closed an invitation issued earlier admits no new guest, but a known guest still renews")
+    void closedAdmitsNoNewGuest() {
+        invite(UserFactory.mary(), "chat-1");
+        Token issued = invitation(bob);
+        Email carol = new Email("carol-" + System.nanoTime() + "@gmail.com");
+        invite(UserFactory.mary(), "chat-2", carol);
+        UserId known = service.establish(assertion(carol), Optional.of(invitation(carol))).userId();
+        registrationSettings.useMode(RegistrationMode.CLOSED);
+
+        assertThatThrownBy(() -> service.establish(assertion(bob), Optional.of(issued)))
+            .isInstanceOf(InvalidAssertion.class);
+        assertThat(foreignUserMappingService.find(HOME, bob)).isEmpty();
+        assertThat(service.establish(assertion(carol), Optional.empty()).userId()).isEqualTo(known);
+    }
+
+    @Test
+    @DisplayName("In mode invite a guest is admitted with an invitation")
+    void inviteAdmitsGuest() {
+        invite(UserFactory.mary(), "chat-1");
+        registrationSettings.useMode(RegistrationMode.INVITE);
+
+        assertThat(service.establish(assertion(bob), Optional.of(invitation(bob))).userId()).isNotNull();
+    }
+
     @Test
     @DisplayName("Renewing without the invitation gives the same guest id")
     void renews() {
@@ -206,7 +241,11 @@ public class GuestSessionServiceTest {
 
     // What ContactService.invite files for an address that is not registered: an INVITED exchange with the placeholder id.
     private User invite(User inviter, String chat) {
-        User placeholder = new User(userMappingService.registerUser(bob));
+        return invite(inviter, chat, bob);
+    }
+
+    private User invite(User inviter, String chat, Email address) {
+        User placeholder = new User(userMappingService.registerUser(address));
         contactRepository.persist(new ContactExchange(
             inviter, placeholder, INVITED, null, new DocumentId(chat + "-" + System.nanoTime()), null, null, null));
         return placeholder;

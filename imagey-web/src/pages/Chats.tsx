@@ -4,6 +4,7 @@ import { NavLink } from "react-router";
 import { useActionIcons } from "../contexts/ActionBarContext";
 import ContactRequestDialog from "../contact/ContactRequestDialog";
 import DisplayNamePrompt from "../contact/DisplayNamePrompt";
+import InvitationsClosedDialog from "../contact/InvitationsClosedDialog";
 import { useAuthentication } from "../contexts/AuthenticationContext";
 import { contactRepository } from "../contact/ContactRepository";
 import { contactService, loadChatsDocument } from "../contact/ContactService";
@@ -114,14 +115,20 @@ export function ChatsList({
     revision: string;
   }>();
   const settingsKey = useSettingsKey();
-  const { requestContact, namePrompt, confirmDisplayName, cancelDisplayName } =
-    useSendContactRequest(
-      user,
-      authentication.email,
-      mainKeyPair,
-      settings,
-      () => setIsDialogOpen(false),
-    );
+  const {
+    requestContact,
+    namePrompt,
+    confirmDisplayName,
+    cancelDisplayName,
+    invitationsClosed,
+    dismissInvitationsClosed,
+  } = useSendContactRequest(
+    user,
+    authentication.email,
+    mainKeyPair,
+    settings,
+    () => setIsDialogOpen(false),
+  );
 
   const actionIcons = useMemo(
     () =>
@@ -382,6 +389,9 @@ export function ChatsList({
           onConfirm={confirmDisplayName}
           onCancel={cancelDisplayName}
         />
+      )}
+      {invitationsClosed && (
+        <InvitationsClosedDialog onClose={dismissInvitationsClosed} />
       )}
       {isGroupDialogOpen && chatsDocument && (
         <CreateGroupDialog
