@@ -45,6 +45,7 @@ import cloud.imagey.domain.token.Kid;
 import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
 import cloud.imagey.infrastructure.ResourceConflictException;
+import cloud.imagey.infrastructure.ResourceForbiddenException;
 
 @ApplicationScoped
 public class UserService {
@@ -62,6 +63,8 @@ public class UserService {
     private DeviceRepository deviceRepository;
     @Inject
     private DocumentRepository documentRepository;
+    @Inject
+    private RegistrationSettings registrationSettings;
     @Inject
     private Provider<DomainName> currentDomain;
     @Inject
@@ -110,6 +113,10 @@ public class UserService {
             ).formatted(domain.getAppName()));
             return AuthenticationStatus.AUTHENTICATION_STARTED;
         } else {
+            if (!registrationSettings.allowsSelfRegistration()) {
+                LOG.info("User does not exist and self-registration is off");
+                throw new ResourceForbiddenException("Registration is not possible on this server");
+            }
             LOG.info("User does not exist, starting registration...");
             Token token = tokenService.generateRegistrationToken(email, ONE_DAY);
             String link = domain.value() + "/registrations/" + token.token();

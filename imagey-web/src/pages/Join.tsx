@@ -21,7 +21,8 @@ function invitedAddress(token: string): string | undefined {
   }
 }
 
-// Where an emailed invitation link lands (InvitationFilter): the invitee chooses to register
+// Where an emailed invitation link lands (also: where the registration and invitation links send
+// whoever follows them while registration.mode refuses them) (InvitationFilter): the invitee chooses to register
 // here or to accept with an account on another server (ADR 0013 A11). Reachable without a
 // session. The token travels in the fragment, so it reaches neither a log nor a Referer.
 export default function Join() {
@@ -38,6 +39,21 @@ export default function Join() {
     federationAvailable().then(setFederated);
   }, []);
 
+  // The server redirects here when a link from a mail no longer works because of registration.mode.
+  const closed = params.get("error");
+  if (closed === "registration-closed" || closed === "invitations-closed") {
+    return (
+      <dialog className="surface-bright" open>
+        <p>
+          {closed === "registration-closed"
+            ? t(
+                "There is no account for this address yet. Registration on this server is by invitation only.",
+              )
+            : t("New users cannot be invited on this server.")}
+        </p>
+      </dialog>
+    );
+  }
   if (!token || !invitedBy) {
     return (
       <dialog className="surface-bright" open>

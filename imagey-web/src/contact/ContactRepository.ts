@@ -3,6 +3,15 @@ import { UserId } from "../authentication/UserId";
 import { Email } from "../contexts/AuthenticationContext";
 import { ContactRequest } from "./ContactRequest";
 
+// 403 on a contact request: this server creates no accounts for unknown
+// addresses (registration.mode closed), so the invitee cannot be invited.
+export class InvitationsClosedError extends Error {
+  constructor() {
+    super("Inviting new users is not possible on this server");
+    this.name = "InvitationsClosedError";
+  }
+}
+
 export function createContactRepository(api: ApiClient) {
   return {
     sendContactRequest: async (
@@ -30,6 +39,9 @@ export function createContactRepository(api: ApiClient) {
           contactInfo,
         }),
       });
+      if (response.status === 403) {
+        throw new InvitationsClosedError();
+      }
       if (!response.ok) {
         throw new Error("Failed to send contact request");
       }

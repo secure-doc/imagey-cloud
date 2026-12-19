@@ -76,6 +76,41 @@ test("new user visits page", async ({ page }) => {
     });
 });
 
+test("new user cannot register when registration is by invitation only", async ({
+  page,
+}) => {
+  // Given: the server creates no account for an unknown address (mode invite
+  // or closed) and answers 403 without sending a mail.
+  await provider
+    .addInteraction()
+    .given("registration mode is invite")
+    .uponReceiving(
+      "a request of joe to verify his email on an invite-only server",
+    )
+    .withRequest("POST", "/users/verifications", (r) =>
+      r
+        .headers({
+          "Content-Type": "application/json",
+        })
+        .jsonBody({ email: "joe@imagey.cloud" }),
+    )
+    .willRespondWith(403)
+    .executeTest(async (mockServer) => {
+      // When
+      await setupMockServer(page, mockServer);
+      await page.goto("/");
+      const emailInput = page.getByPlaceholder("email@imagey.cloud");
+      await expect(emailInput).toBeVisible();
+
+      await emailInput.fill("joe@imagey.cloud");
+      await page.getByRole("button", { name: "Confirm", exact: true }).click();
+
+      // Then
+      await expect(page.getByText(/by invitation only/)).toBeVisible();
+      await expect.poll(() => runningPactRequests).toBe(0);
+    });
+});
+
 test("existing user visits page with new device", async ({ page }) => {
   // Given: no userId in local storage or on the URL, so the client cannot
   // resolve the account - it goes straight to the email/verification flow

@@ -51,6 +51,15 @@ export default function AuthenticationDialog({
         </dialog>
       );
 
+    case RegistrationResult.RegistrationClosed:
+      return (
+        <dialog className="surface-bright" open>
+          {t(
+            "There is no account for this address yet. Registration on this server is by invitation only.",
+          )}
+        </dialog>
+      );
+
     case RegistrationResult.Error:
       return (
         <dialog className="surface-bright" open>

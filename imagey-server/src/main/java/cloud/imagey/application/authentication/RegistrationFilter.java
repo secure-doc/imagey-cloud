@@ -39,6 +39,7 @@ import cloud.imagey.domain.token.DecodedToken;
 import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
 import cloud.imagey.domain.token.TokenService.TokenType;
+import cloud.imagey.domain.user.RegistrationSettings;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserId;
 import cloud.imagey.domain.user.UserMappingService;
@@ -54,11 +55,19 @@ public class RegistrationFilter extends HttpFilter {
     @Inject
     private UserService userService;
     @Inject
+    private RegistrationSettings registrationSettings;
+    @Inject
     private UserMappingService userMappingService;
 
     @Override
     public void doFilter(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws IOException, ServletException {
+        if (!registrationSettings.allowsSelfRegistration()) {
+            LOG.warn("Self-registration is off");
+            // The link comes from a mail: show a page of the app, not the container's error page.
+            response.sendRedirect("/join#error=registration-closed");
+            return;
+        }
         LOG.info("Registration started");
         Token registrationToken = extractToken(request.getRequestURI());
         Optional<DecodedToken> decoded = tokenService.decode(registrationToken);

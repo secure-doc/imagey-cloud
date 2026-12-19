@@ -19,6 +19,9 @@ export enum RegistrationResult {
   RegistrationStarted,
   AuthenticationStarted,
   ServiceUnavailable,
+  // 403: this server creates no account for an unknown address (registration.mode
+  // invite or closed); the client cannot tell which of the two.
+  RegistrationClosed,
   Error,
 }
 
@@ -214,6 +217,9 @@ export const authenticationService = {
     } catch (e) {
       if (e === ResponseError.SERVICE_UNAVAILABLE) {
         return Promise.resolve(RegistrationResult.ServiceUnavailable);
+      }
+      if (e === ResponseError.FORBIDDEN) {
+        return Promise.resolve(RegistrationResult.RegistrationClosed);
       }
       return Promise.resolve(RegistrationResult.Error);
     }

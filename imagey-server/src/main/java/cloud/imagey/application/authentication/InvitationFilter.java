@@ -19,6 +19,7 @@ package cloud.imagey.application.authentication;
 import static cloud.imagey.domain.token.TokenService.ONE_HOUR;
 import static jakarta.servlet.http.HttpServletResponse.SC_BAD_REQUEST;
 import static jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN;
+import static jakarta.servlet.http.HttpServletResponse.SC_FOUND;
 import static jakarta.servlet.http.HttpServletResponse.SC_METHOD_NOT_ALLOWED;
 import static jakarta.servlet.http.HttpServletResponse.SC_NOT_FOUND;
 import static jakarta.servlet.http.HttpServletResponse.SC_SEE_OTHER;
@@ -45,6 +46,7 @@ import cloud.imagey.domain.token.DecodedToken;
 import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
 import cloud.imagey.domain.token.TokenService.TokenType;
+import cloud.imagey.domain.user.RegistrationSettings;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserId;
 import cloud.imagey.domain.user.UserMappingService;
@@ -60,6 +62,8 @@ public class InvitationFilter extends HttpFilter {
     @Inject
     private UserService userService;
     @Inject
+    private RegistrationSettings registrationSettings;
+    @Inject
     private UserMappingService userMappingService;
 
     @Override
@@ -68,6 +72,14 @@ public class InvitationFilter extends HttpFilter {
         String[] segments = segmentsAfterPrefix(request.getRequestURI());
         boolean registration = segments.length == 2 && "registration".equals(segments[1]);
         if (!isKnownRoute(request, response, segments.length, registration)) {
+            return;
+        }
+        if (!registrationSettings.allowsInvitations()) {
+            LOG.warn("Invitations are off");
+            // The link comes from a mail: show a page of the app, not the container's error page. A form POST
+            // is answered with 303, so the browser follows it with a GET.
+            response.setStatus("POST".equals(request.getMethod()) ? SC_SEE_OTHER : SC_FOUND);
+            response.setHeader("Location", "/join#error=invitations-closed");
             return;
         }
         Token invitationToken = new Token(segments[0]);

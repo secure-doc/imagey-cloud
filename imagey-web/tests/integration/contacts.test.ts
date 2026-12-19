@@ -132,6 +132,79 @@ test("send contact request from the chats list without a known inviter email", a
   });
 });
 
+test("invite of an unknown address from the chats list is refused when the server creates no accounts", async ({
+  page,
+}) => {
+  // Given: the server creates no accounts (registration.mode closed), so a
+  // request to an unknown address is answered with 403. Unlike the empty
+  // panel, the chats list has to show one hint and no leftover dialog.
+  await prepareMarysLogin(page, false);
+  await prepareMarysEmptyDocumentsFolder();
+  await prepareMarysContactRequests();
+  const { publicProfileId } = await prepareMarysNamedPublicProfile();
+
+  const builder = provider
+    .addInteraction()
+    .given("registration mode is closed")
+    .uponReceiving(
+      "a request of mary to send a contact request to an unknown address from the chats list on a closed server",
+    )
+    .withRequest(
+      "POST",
+      "/users/d20cf443-4f96-418f-a957-c8cbef8677c3/contact-requests",
+      (r) => {
+        r.headers({
+          "Content-Type": "application/json",
+        }).jsonBody({
+          invitee: "joe@imagey.cloud",
+          inviterEmail: "",
+          publicKey: TestData.mary.publicMainKey,
+          publicProfileId,
+          chatId: MatchersV3.uuid(),
+          // Our own name/address for the invitee (random IV per run).
+          contactInfo: MatchersV3.string("ZW5jcnlwdGVkLWNvbnRhY3QtaW5mbw=="),
+        });
+      },
+    )
+    .willRespondWith(403);
+
+  await builder.executeTest(async (mockServer) => {
+    await setupMockServer(page, mockServer);
+    await loginAsMary(page);
+
+    await page.getByRole("link", { name: "Chats" }).first().click();
+    await page.getByRole("button", { name: "add", exact: true }).click();
+
+    const dialogHeading = page.getByRole("heading", { name: "Add Contact" });
+    await expect(dialogHeading).toBeVisible();
+    await page.getByPlaceholder("email@imagey.cloud").fill("joe@imagey.cloud");
+    // See the "send contact request" test above re: waiting for the POST
+    // itself rather than the runningPactRequests poll alone.
+    const contactRequestPosted = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().includes("/contact-requests"),
+    );
+    await page.getByRole("button", { name: "Confirm" }).click();
+    await contactRequestPosted;
+
+    await expect(
+      page.getByText("New users cannot be invited on this server."),
+    ).toBeVisible();
+    await expect(dialogHeading).not.toBeVisible();
+    await page
+      .locator("dialog", {
+        hasText: "New users cannot be invited on this server.",
+      })
+      .getByRole("button", { name: "Close" })
+      .click();
+    await expect(
+      page.getByText("New users cannot be invited on this server."),
+    ).not.toBeVisible();
+    await expect.poll(() => runningPactRequests).toBe(0);
+  });
+});
+
 test("invite contact from empty panel", async ({ page }) => {
   // Given
   await prepareMarysLogin(page);
@@ -218,6 +291,81 @@ test("invite contact from empty panel", async ({ page }) => {
 
     // Then the dialog should close
     await expect(dialogHeading).not.toBeVisible();
+    await expect.poll(() => runningPactRequests).toBe(0);
+  });
+});
+
+test("invite of an unknown address is refused when the server creates no accounts", async ({
+  page,
+}) => {
+  // Given
+  await prepareMarysLogin(page);
+
+  await prepareMarysChatsDocument([], "mary has no contacts");
+
+  provider
+    .addInteraction()
+    .uponReceiving("a request of mary to get contact requests returning empty")
+    .withRequest(
+      "GET",
+      "/users/d20cf443-4f96-418f-a957-c8cbef8677c3/contact-requests",
+      (r) =>
+        r.headers({
+          Accept: "application/json",
+        }),
+    )
+    .willRespondWith(200, (r) => r.jsonBody([]));
+
+  const addContactInteraction = await prepareMarysEmptyDocumentsFolder();
+  const { publicProfileId } = await prepareMarysNamedPublicProfile();
+  provider
+    .addInteraction()
+    .given("registration mode is closed")
+    .uponReceiving(
+      "a request of mary to send a contact request to an unknown address on a closed server",
+    )
+    .withRequest(
+      "POST",
+      "/users/d20cf443-4f96-418f-a957-c8cbef8677c3/contact-requests",
+      (r) => {
+        r.headers({
+          "Content-Type": "application/json",
+        }).jsonBody({
+          invitee: "joe@imagey.cloud",
+          inviterEmail: "mary@imagey.cloud",
+          publicKey: TestData.mary.publicMainKey,
+          publicProfileId,
+          chatId: MatchersV3.uuid(),
+          contactInfo: MatchersV3.string("ZW5jcnlwdGVkLWNvbnRhY3QtaW5mbw=="),
+        });
+      },
+    )
+    .willRespondWith(403);
+
+  await addContactInteraction.executeTest(async (mockServer) => {
+    await setupMockServer(page, mockServer);
+    await loginAsMary(page);
+
+    await page
+      .getByRole("button", { name: "person_add Invite Contact", exact: true })
+      .click();
+    await page.getByPlaceholder("email@imagey.cloud").fill("joe@imagey.cloud");
+    const contactRequestPosted = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().includes("/contact-requests"),
+    );
+    await page.getByRole("button", { name: "Confirm" }).click();
+    await contactRequestPosted;
+
+    // Then: a hint instead of silence
+    await expect(
+      page.getByText("New users cannot be invited on this server."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(
+      page.getByText("New users cannot be invited on this server."),
+    ).not.toBeVisible();
     await expect.poll(() => runningPactRequests).toBe(0);
   });
 });

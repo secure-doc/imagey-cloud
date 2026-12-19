@@ -54,11 +54,13 @@ import cloud.imagey.domain.token.Kid;
 import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
 import cloud.imagey.domain.user.DomainName;
+import cloud.imagey.domain.user.RegistrationSettings;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserId;
 import cloud.imagey.domain.user.UserMappingService;
 import cloud.imagey.domain.user.UserRepository;
 import cloud.imagey.infrastructure.ResourceConflictException;
+import cloud.imagey.infrastructure.ResourceForbiddenException;
 
 @ApplicationScoped
 public class ContactService {
@@ -77,6 +79,8 @@ public class ContactService {
     private ContactRepository contactRepository;
     @Inject
     private DocumentRepository documentRepository;
+    @Inject
+    private RegistrationSettings registrationSettings;
     @Inject
     private Provider<DomainName> currentDomain;
     @Inject
@@ -149,6 +153,8 @@ public class ContactService {
             return Optional.empty();
         }
 
+        requireInvitationsAllowed(registered);
+
         // A fresh request is being filed: mint (or look up) the invitee's userId now so the pending
         // request lands in their tree and the mapping already resolves once they register.
         if (recipientUser == null) {
@@ -175,6 +181,13 @@ public class ContactService {
             ).formatted(domain.getAppName(), senderEmail.address()));
         }
         return Optional.of(recipientUser);
+    }
+
+    // An unknown address would get an invitation mail and, by it, an account.
+    private void requireInvitationsAllowed(boolean recipientRegistered) {
+        if (!recipientRegistered && !registrationSettings.allowsInvitations()) {
+            throw new ResourceForbiddenException("Inviting new users is not possible on this server");
+        }
     }
 
     private void validateNewChatId(User inviter, DocumentId chatId) {
