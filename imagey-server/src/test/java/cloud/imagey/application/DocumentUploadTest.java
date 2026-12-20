@@ -353,6 +353,100 @@ public class DocumentUploadTest {
     }
 
     @Test
+    @DisplayName("A member attaches a document to the group it belongs to: only the member's own tree is written (F10a)")
+    void memberAttachesDocument() {
+        User member = new User(new UserId("member@example.com"));
+        documentRepository.create(user, new DocumentId(FOLDER_ID), new EncryptedSharedKey(
+            member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
+        byte[] groupBefore = getDocument(user, FOLDER_ID);
+
+        Response response = uploadAs(member, fullBody(
+            jsonPart("metadata", attachJson(DOCUMENT_ID, user.id().id(), FOLDER_ID)),
+            binaryPart("document", DOCUMENT_CONTENT),
+            filePart("files", "file-1", "a-file")));
+
+        assertThat(response.getStatusInfo().toEnum()).isEqualTo(CREATED);
+        assertThat(response.getLocation().getPath()).endsWith("/users/" + member.id().id() + "/documents/" + DOCUMENT_ID);
+        assertThat(getDocument(member, DOCUMENT_ID)).isEqualTo(DOCUMENT_CONTENT);
+        assertThat(documentRepository.loadContent(member, new DocumentId(DOCUMENT_ID), new DocumentId("file-1")))
+            .isPresent();
+        assertThat(documentRepository.findDocumentKey(member, new DocumentId(DOCUMENT_ID), new Kid(FOLDER_ID)))
+            .isPresent();
+        assertThat(getDocument(user, FOLDER_ID)).isEqualTo(groupBefore);
+        assertThat(documentRepository.documentExists(user, new DocumentId(DOCUMENT_ID))).isFalse();
+    }
+
+    @Test
+    @DisplayName("The owner may attach to an own document; a missing one is 404")
+    void ownerAttachesDocument() {
+        Response response = upload(fullBody(
+            jsonPart("metadata", attachJson(DOCUMENT_ID, user.id().id(), FOLDER_ID)),
+            binaryPart("document", DOCUMENT_CONTENT)));
+        Response missing = upload(fullBody(
+            jsonPart("metadata", attachJson("33333333-3333-3333-3333-333333333333", user.id().id(), "no-such")),
+            binaryPart("document", DOCUMENT_CONTENT)));
+
+        assertThat(response.getStatusInfo().toEnum()).isEqualTo(CREATED);
+        assertThat(missing.getStatusInfo().toEnum()).isEqualTo(NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("Attaching needs membership: a stranger gets 403, also for a document that does not exist")
+    void strangerCannotAttach() {
+        User stranger = new User(new UserId("stranger@example.com"));
+
+        Response existing = uploadAs(stranger, fullBody(
+            jsonPart("metadata", attachJson(DOCUMENT_ID, user.id().id(), FOLDER_ID)),
+            binaryPart("document", DOCUMENT_CONTENT)));
+        Response missing = uploadAs(stranger, fullBody(
+            jsonPart("metadata", attachJson(DOCUMENT_ID, user.id().id(), "no-such")),
+            binaryPart("document", DOCUMENT_CONTENT)));
+
+        assertThat(existing.getStatusInfo().toEnum()).isEqualTo(FORBIDDEN);
+        assertThat(missing.getStatusInfo().toEnum()).isEqualTo(FORBIDDEN);
+        assertThat(documentRepository.documentExists(stranger, new DocumentId(DOCUMENT_ID))).isFalse();
+    }
+
+    @Test
+    @DisplayName("Attaching to the settings document of somebody else is refused, though its owner can plant a grant there")
+    void cannotAttachToSettingsDocumentOfAnother() {
+        User member = new User(new UserId("member@example.com"));
+        documentRepository.persist(user, new DocumentId(user.id().id()), new EncryptedContent("settings".getBytes(UTF_8)));
+        documentRepository.create(user, new DocumentId(user.id().id()), new EncryptedSharedKey(
+            member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
+
+        Response response = uploadAs(member, fullBody(
+            jsonPart("metadata", attachJson(DOCUMENT_ID, user.id().id(), user.id().id())),
+            binaryPart("document", DOCUMENT_CONTENT)));
+
+        assertThat(response.getStatusInfo().toEnum()).isEqualTo(FORBIDDEN);
+    }
+
+    @Test
+    @DisplayName("Attaching a document id that exists already is 409")
+    void attachExistingDocumentId() {
+        documentRepository.persist(user, new DocumentId(DOCUMENT_ID), new EncryptedContent("mine".getBytes(UTF_8)));
+
+        Response response = upload(fullBody(
+            jsonPart("metadata", attachJson(DOCUMENT_ID, user.id().id(), FOLDER_ID)),
+            binaryPart("document", DOCUMENT_CONTENT)));
+
+        assertThat(response.getStatusInfo().toEnum()).isEqualTo(CONFLICT);
+        assertThat(getDocument(user, DOCUMENT_ID)).isEqualTo("mine".getBytes(UTF_8));
+    }
+
+    @Test
+    @DisplayName("A folder without folderOwner and folderId leads to 400")
+    void folderWithoutTargetIsBadRequest() {
+        Response response = upload(fullBody(
+            jsonPart("metadata", attachJson(DOCUMENT_ID, user.id().id(), FOLDER_ID)),
+            binaryPart("folder", FOLDER_CONTENT),
+            binaryPart("document", DOCUMENT_CONTENT)));
+
+        assertThat(response.getStatusInfo().toEnum()).isEqualTo(BAD_REQUEST);
+    }
+
+    @Test
     @DisplayName("A user who is neither owner nor folder member cannot upload and gets 403")
     void nonMemberCannotUpload() {
         User stranger = new User(new UserId("stranger@example.com"));
@@ -712,6 +806,11 @@ public class DocumentUploadTest {
             + (folderETag == null ? "" : "\"folderETag\":\"" + folderETag.replace("\"", "\\\"") + "\",")
             + "\"documentId\":\"" + documentId + "\","
             + "\"key\":" + keyJson(issuer, kid) + "}";
+    }
+
+    // The metadata of an attach (no folder): only the document and its key entry.
+    private static String attachJson(String documentId, String issuer, String kid) {
+        return "{\"documentId\":\"" + documentId + "\",\"key\":" + keyJson(issuer, kid) + "}";
     }
 
     private static String keyJson(String issuer, String kid) {

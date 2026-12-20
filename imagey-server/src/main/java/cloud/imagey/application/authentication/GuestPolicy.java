@@ -46,6 +46,12 @@ public final class GuestPolicy {
 
     /** Whether the guest may act as {@code owner} of its own path with this method. */
     public static boolean allowsOwner(String method, List<String> segments) {
+        // F10a: attaching a document to the own tree (POST /{self}/documents). Not PUT on a document or
+        // its files and not POST .../keys: a PUT creates a missing document, and none of the three
+        // checks that the guest belongs to anything or keeps to the limits (ADR 0013 A14).
+        if (segments.size() == 2 && DOCUMENTS.equals(segments.get(1))) {
+            return "POST".equals(method);
+        }
         if (segments.size() < 2 || !CONTACT_REQUESTS.equals(segments.get(1))) {
             return false;
         }

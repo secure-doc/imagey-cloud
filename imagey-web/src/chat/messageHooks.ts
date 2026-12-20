@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Message } from "./Message";
 import { servicesFor } from "../api/servicesFor";
 import { repositoriesFor } from "../api/repositoriesFor";
+import { isVisibleMessage } from "./parseMessageContent";
 
 // `userId` is the own id on the chat's server (`origin`, undefined = own server): the sender
 // of own messages there.
@@ -95,7 +96,10 @@ export function useLiveActivity(
   chatId: string | undefined,
   messages: Message[] | undefined,
 ): { chatId: string; date: Date } | undefined {
-  const timestamp = messages?.[messages.length - 1]?.timestamp;
+  const timestamp = messages
+    ?.filter(isVisibleMessage)
+    .slice(-1)
+    .map((m) => m.timestamp)[0];
   return useMemo(
     () =>
       chatId && timestamp ? { chatId, date: new Date(timestamp) } : undefined,

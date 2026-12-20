@@ -71,6 +71,11 @@ public class DocumentRepository extends AbstractUserFileRepository {
         return exists(metadataFile(user, documentId));
     }
 
+    /** The number of documents in {@code user}'s tree (every folder under {@code documents/}). */
+    public int countDocuments(User user) {
+        return list(join(getUserPrefix(user), "documents")).commonPrefixes().size();
+    }
+
     /**
      * A strong validator for a document's current metadata: the hex-encoded SHA-256 of the stored
      * {@code metadata.enc} bytes. Unlike a file timestamp this has no clock-granularity blind spot -

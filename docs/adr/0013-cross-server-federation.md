@@ -869,16 +869,63 @@ key URL or key fetch above refers to this path.
   (`GroupEntry.self`). Details: ADR 0019, amendment of 2026-10-13.
 - **An access path is never checked across servers.** It names documents of one
   server and is verified there, against witnesses only that server holds. A
-  member from another server therefore cannot share into the group (the
-  document would stay on their server, out of reach of the check); the
-  contribution as a guest on the group's server is the way out (decision 8,
-  F10).
+  member from another server therefore cannot share the original into the
+  group (the document would stay on their server, out of reach of the check);
+  since A14 the member attaches a copy on the group's server instead (decision
+  8, F10).
 - **The member id is the id on the group's server.** For a contact whose chat
   lives elsewhere it is their `ForeignUserMapping` on the own server
   (`localUserId`), looked up with their address as for shares (A12).
 - **`origin` in a `group-invitation`** has the semantics of A12 and the same
   check against the servers the contact is known to live on.
 - **Not in F9:** push across servers and contributions of foreign members.
+
+### A14. Guest contributions to groups (F10, refines decision 8 and A13)
+
+Implementation plan: `docs/plans/f10-guest-contributions.md`.
+
+- **Attaching.** `POST /users/{self}/documents` without `folder`, `folderOwner`
+  and `folderId` attaches a document to the caller's own tree: document, files
+  and the one key entry `{issuer, kid}`; nothing is written to another tree.
+  The key entry names the document it belongs to (a group). It is accepted only
+  if the caller owns that document or holds a direct grant on it. The target's
+  settings document never counts for anyone but its owner (the owner can plant a
+  grant in its key slot). For anyone but the owner, a missing target and a
+  missing membership both answer `403`, so the call does not disclose which
+  documents exist; the owner learns only about its own tree and gets `404` for a
+  missing target. `folderOwner` or `folderId` without a `folder` part (or the
+  other way round) is a `400`.
+- **The allowlist grows by exactly this route.** A guest is `owner` of
+  `POST {self}/documents`, and the resource refuses every folder variant for a
+  guest (`403`). `PUT {self}/documents/{id}`, `PUT …/files/{cid}` and
+  `POST …/keys` stay closed for guests on purpose: a `PUT` on a document creates
+  a missing one, and none of the three checks membership or the limits below, so
+  a guest could fill the server through them.
+- **Limits for guests**: `federation.guest.max-upload-bytes` (default 25 MiB per
+  upload, document and files together, `413`) and `federation.guest.max-documents`
+  (default 500 documents in the guest's tree, `409`). Local users have none. The
+  size is capped before the body is read: CXF parses a multipart body before any
+  JAX-RS filter runs and has no limit of its own, so `GuestBodyLimitFilter` (a
+  servlet filter on `/users/*`) answers a request with a bearer header whose
+  `Content-Length` exceeds the limit plus 1 MiB of framing with `413`, and a
+  multipart one without `Content-Length` with `411`. A client that is still
+  sending may see the connection closed instead of the status (browsers send
+  `Content-Length` for form data). The
+  reverse proxy of a deployment should carry a body limit as well. The document
+  count is checked before the write, not atomically: parallel uploads at
+  `max - 1` can overshoot by the number of requests, which the size limit
+  bounds; the limit is soft. A
+  guest who stays a member can use up their quota; deleting and removing is
+  missing from the groups anyway (ADR 0019).
+- **Copy with a new key.** A guest shares an image as a copy: the client reads
+  the original, creates a new id, a new document key and new file ids, and
+  attaches the copy with the key entry wrapped with the group key. Whoever knows
+  the key of a copy learns nothing about the original. A guest never changes
+  what was attached.
+- **Reads need the chain.** The guest's own copy lies in a tree the guest does
+  not own as a user of that server, so it is read with the same Access-Path as
+  everybody else's (also by the guest).
+- **Not covered:** contributions to shared folders of another server (F10c).
 
 ### Consequences of this amendment
 

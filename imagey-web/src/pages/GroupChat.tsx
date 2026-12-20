@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuthentication } from "../contexts/AuthenticationContext";
 import {
@@ -9,6 +9,8 @@ import {
 import { documentService } from "../document/DocumentService";
 import { groupService, loadGroupContent } from "../contact/GroupService";
 import { ConversationView } from "../chat/ConversationView";
+import { parseMessageContent } from "../chat/parseMessageContent";
+import { publicProfileService } from "../profile/publicProfileService";
 import { useLiveActivity, usePolling } from "../chat/messageHooks";
 import { ChatsList } from "./Chats";
 import { useChatsId } from "../contexts/SettingsContext";
@@ -202,6 +204,20 @@ export default function GroupChat({ groupId }: { groupId: string }) {
 
   useTitle(group?.name ?? "", "");
 
+  // F10b: the copies of their public profile that members from other servers attached on the
+  // group's server, from their `member-profile` messages: the newest of a sender counts, and
+  // it is read from the sender's own tree.
+  const profileCopies = useMemo(() => {
+    const copies: Record<string, string> = {};
+    for (const message of messages ?? []) {
+      const parsed = parseMessageContent(message.content);
+      if (parsed.type === "member-profile") {
+        copies[message.sender] = parsed.documentId;
+      }
+    }
+    return copies;
+  }, [messages]);
+
   const memberProfiles = useGroupMemberProfiles(
     selfId,
     group?.ownerId ?? "",
@@ -209,7 +225,58 @@ export default function GroupChat({ groupId }: { groupId: string }) {
     group?.key,
     group?.publicProfiles,
     chatOrigin,
+    profileCopies,
   );
+
+  // F10b: a guest in a group on another server keeps a current copy of his public profile
+  // there; checked once per opening.
+  const profileCopyChecked = useRef<string>();
+  useEffect(() => {
+    if (
+      !group ||
+      !groupEntry?.chatOrigin ||
+      !chatsDocumentInfo ||
+      profileCopyChecked.current === groupId
+    ) {
+      return;
+    }
+    profileCopyChecked.current = groupId;
+    (async () => {
+      try {
+        const { publicProfile } =
+          await publicProfileService.loadProfileAndEnsurePublicProfile(
+            user,
+            authentication.settings,
+          );
+        await groupService.ensureProfileCopy(
+          user,
+          groupEntry,
+          group.key,
+          publicProfile,
+          {
+            documentId: chatsId,
+            name: chatsDocumentInfo.name,
+            key: chatsDocumentInfo.chatsDocumentKey,
+            revision: chatsDocumentInfo.revision,
+            contacts: chatsDocumentInfo.contacts,
+            groups: chatsDocumentInfo.groups,
+          },
+        );
+      } catch (e) {
+        console.warn("Failed to update the profile copy", e);
+        // Try again at the next opening.
+        profileCopyChecked.current = undefined;
+      }
+    })();
+  }, [
+    group,
+    groupEntry,
+    chatsDocumentInfo,
+    groupId,
+    user,
+    chatsId,
+    authentication.settings,
+  ]);
 
   const isOwner = !!group && group.ownerId === user && !chatOrigin;
   const actionIcons = useMemo(
@@ -277,10 +344,6 @@ export default function GroupChat({ groupId }: { groupId: string }) {
             messages={messages}
             onMessageSent={(newMessage) => appendMessage(newMessage)}
             notify={group.members.filter((member) => member !== selfId)}
-            shareDisabled={!!chatOrigin}
-            shareDisabledHint={t(
-              "In groups on other servers you cannot share images yet",
-            )}
             share={(document) =>
               groupService.shareDocumentIntoGroup(
                 user,
@@ -289,6 +352,7 @@ export default function GroupChat({ groupId }: { groupId: string }) {
                 groupId,
                 group.key,
                 chatOrigin,
+                selfId,
               )
             }
             group={{

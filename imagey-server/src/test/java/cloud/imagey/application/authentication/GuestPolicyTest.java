@@ -78,6 +78,21 @@ public class GuestPolicyTest {
     }
 
     @Test
+    @DisplayName("A guest may attach a document to its own tree (POST) and nothing else on documents (ADR 0013 A14)")
+    void attachIsTheOnlyDocumentWrite() {
+        assertThat(GuestPolicy.allowsOwner("POST", List.of("u", "documents"))).isTrue();
+        assertThat(GuestPolicy.isGuestRoute("POST", List.of("u", "documents"))).isTrue();
+
+        // a PUT on a document creates a missing one; none of the three checks membership or limits
+        assertThat(GuestPolicy.allowsOwner("PUT", List.of("u", "documents", "d"))).isFalse();
+        assertThat(GuestPolicy.allowsOwner("PUT", List.of("u", "documents", "d", "files", "c"))).isFalse();
+        assertThat(GuestPolicy.allowsOwner("POST", List.of("u", "documents", "d", "keys"))).isFalse();
+        assertThat(GuestPolicy.allowsOwner("GET", List.of("u", "documents"))).isFalse();
+        assertThat(GuestPolicy.allowsOwner("PUT", List.of("u", "documents"))).isFalse();
+        assertThat(GuestPolicy.allowsOwner("DELETE", List.of("u", "documents"))).isFalse();
+    }
+
+    @Test
     @DisplayName("The guest routes are the owner allowlist plus the routes open to members")
     void guestRoutes() {
         assertThat(GuestPolicy.isGuestRoute("GET", List.of("o", "documents", "d"))).isTrue();
@@ -129,9 +144,10 @@ public class GuestPolicyTest {
                     continue;
                 }
                 boolean contactRequestsOfGuest = type == ContactResource.class && !"POST".equals(httpMethod(method));
+                boolean attach = type == DocumentResource.class && "uploadDocument".equals(method.getName());
                 assertThat(GuestPolicy.allowsOwner(httpMethod(method), segments(method)))
                     .as("%s.%s", type.getSimpleName(), method.getName())
-                    .isEqualTo(contactRequestsOfGuest);
+                    .isEqualTo(contactRequestsOfGuest || attach);
             }
         }
     }

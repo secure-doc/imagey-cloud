@@ -25,7 +25,7 @@ async function sendWhenSettled(page: Page, text: string): Promise<void> {
 
 const IMAGE = "beach-4524911_480.jpg";
 
-test("F9: alice's group on A has bob from B as a member, who reads and writes there but cannot share", async ({
+test("F9: alice's group on A has bob from B as a member, who reads and writes there", async ({
   browser,
 }) => {
   test.setTimeout(300_000);
@@ -101,10 +101,10 @@ test("F9: alice's group on A has bob from B as a member, who reads and writes th
       .filter({ has: bob.page.locator(".shared-document img") }),
   ).toContainText("Carol");
 
-  // 5. bob cannot share into a group on another server.
+  // 5. bob can share into a group on another server since F10 (tests/f10-guest-contributions).
   await expect(
     bob.page.getByRole("button", { name: "attach_file" }),
-  ).toBeDisabled();
+  ).toBeEnabled();
 
   expect(errors).toEqual([]);
 });

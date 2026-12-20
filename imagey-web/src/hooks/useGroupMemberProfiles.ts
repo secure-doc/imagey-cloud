@@ -26,6 +26,9 @@ export function useGroupMemberProfiles(
   // The group's server, if it is not the own one (F9): `userId` is then the own id THERE, and
   // the profiles are read as a guest.
   origin?: string,
+  // F10b: the copy of his public profile a member from another server attached on the group's
+  // server, by member (from his `member-profile` messages). `publicProfiles` wins.
+  profileCopies?: Record<string, string>,
 ): Record<string, GroupMemberProfile> {
   const [profiles, setProfiles] = useState<Record<string, GroupMemberProfile>>(
     {},
@@ -40,13 +43,14 @@ export function useGroupMemberProfiles(
 
   // Stable across re-renders that don't actually change the member list, so
   // the effect below doesn't re-fetch on every unrelated parent re-render.
-  const membersKey = publicProfiles
-    ? Object.entries(publicProfiles)
-        .filter(([memberId]) => memberId !== userId)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([memberId, ppId]) => `${memberId}:${ppId}`)
-        .join(",")
-    : "";
+  const membersKey =
+    publicProfiles || profileCopies
+      ? Object.entries({ ...profileCopies, ...publicProfiles })
+          .filter(([memberId]) => memberId !== userId)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([memberId, ppId]) => `${memberId}:${ppId}`)
+          .join(",")
+      : "";
 
   useEffect(() => {
     if (!groupKey || !membersKey) {

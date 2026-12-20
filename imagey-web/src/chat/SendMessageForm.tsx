@@ -2,9 +2,13 @@ import { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Message } from "./Message";
 import { servicesFor } from "../api/servicesFor";
-import { documentService } from "../document/DocumentService";
+import {
+  documentService,
+  GuestQuotaExceeded,
+} from "../document/DocumentService";
 import { useDocumentsId, useSettingsKey } from "../contexts/SettingsContext";
 
+import { HttpError } from "../document/DocumentRepository";
 import DocumentMetadata from "../document/DocumentMetadata";
 import ImageComponent from "../components/ImageComponent";
 
@@ -27,7 +31,11 @@ interface SendMessageFormProps {
   // a group wraps it once for the whole group
   // (groupService.shareDocumentIntoGroup, ADR 0019 decision 4). The message
   // itself is always the same "shared-document" convention either way.
-  share: (document: DocumentMetadata) => Promise<void>;
+  // A group on another server gets a copy (F10a): `share` then resolves with where the copy
+  // lives, and the message announces that instead of the original.
+  share: (
+    document: DocumentMetadata,
+  ) => Promise<{ documentId: string; owner: string } | void>;
   // Sharing is not possible (a contact on another server without a known address, F8).
   shareDisabled?: boolean;
   // Why, as the button's tooltip.
@@ -53,6 +61,7 @@ export function SendMessageForm({
 
   const [inputMessage, setInputMessage] = useState("");
   const [showDialog, setShowDialog] = useState(false);
+  const [shareError, setShareError] = useState<string>();
   const [documents, setDocuments] = useState<DocumentMetadata[] | undefined>();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -73,9 +82,20 @@ export function SendMessageForm({
     }
   }, [showDialog]);
 
+  const shareErrorMessage = (e: unknown): string => {
+    if (e instanceof HttpError && e.status === 413) {
+      return t("The file is too large for this group");
+    }
+    if (e instanceof GuestQuotaExceeded) {
+      return t("You cannot share more files in this group");
+    }
+    return t("Sharing failed");
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputMessage.trim() || !userId || !sharedKey) return;
+    setShareError(undefined);
 
     const messageText = inputMessage;
     setInputMessage("");
@@ -99,15 +119,17 @@ export function SendMessageForm({
 
   const handleShareDocument = async (document: DocumentMetadata) => {
     setShowDialog(false);
+    setShareError(undefined);
     try {
-      await share(document);
+      const copy = await share(document);
 
+      // A copy lives on the chat's server (no origin, read relative to the chat); the original
+      // stays on ours: say so if that is not the chat's.
       const payload = JSON.stringify({
         type: "shared-document",
-        documentId: document.documentId,
-        owner: userId,
-        // The document stays on our server: say so if that is not the chat's.
-        ...(chatOrigin ? { origin: window.location.origin } : {}),
+        documentId: copy ? copy.documentId : document.documentId,
+        owner: copy ? copy.owner : userId,
+        ...(chatOrigin && !copy ? { origin: window.location.origin } : {}),
       });
 
       const newMessage = await servicesFor(
@@ -123,11 +145,17 @@ export function SendMessageForm({
       onMessageSent(newMessage);
     } catch (e) {
       console.error("Failed to share document", e);
+      setShareError(shareErrorMessage(e));
     }
   };
 
   return (
     <>
+      {shareError && (
+        <div role="alert" className="error-text padding no-margin">
+          {shareError}
+        </div>
+      )}
       <form
         onSubmit={handleSend}
         className="padding surface-container no-margin"

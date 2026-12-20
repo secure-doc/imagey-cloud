@@ -225,6 +225,14 @@ from the sharer's server as a guest, with their own guest id there as `kid`.
 The message says where the document lives (`origin`) when that is not the
 chat's server.
 
+**Sharing into a group on another server** (ADR 0013 A14): the sharer is a guest
+there and has no tree for the original to stay in, so the client makes a **copy**:
+a new document id, a new random document key and new file ids, everything
+re-encrypted, attached to the sharer's own tree on the group's server with the one
+key entry `{ issuer: groupOwner, kid: groupId, sharedKey: wrap(newKey, groupKey) }`.
+The key of the original is never disclosed. A member's public profile is copied the
+same way, once per group (ADR 0019 amendment).
+
 The server sees no difference between a group and a 1:1 chat; no additional
 endpoints or roles exist. Removing members and leaving a group are not
 supported yet: they need deletable key entries, invalidation of the
