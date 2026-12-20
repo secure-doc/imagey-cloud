@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Message } from "./Message";
 import { SendMessageForm } from "./SendMessageForm";
 import { SharedDocumentMessage } from "./SharedDocumentMessage";
-import { parseMessageContent } from "./parseMessageContent";
+import { isVisibleMessage, parseMessageContent } from "./parseMessageContent";
 import DocumentMetadata from "../document/DocumentMetadata";
 import { dayKey, formatDaySeparator, formatMessageTime } from "./messageTime";
 
@@ -24,7 +24,9 @@ export interface ConversationViewProps {
   // The other chat members to push-notify (ADR 0020), passed straight through
   // to SendMessageForm.
   notify: string[];
-  share: (document: DocumentMetadata) => Promise<void>;
+  share: (
+    document: DocumentMetadata,
+  ) => Promise<{ documentId: string; owner: string } | void>;
   shareDisabled?: boolean;
   shareDisabledHint?: string;
   // The 1:1 chat's counterpart - passed through to SharedDocumentMessage so
@@ -108,6 +110,9 @@ export function ConversationView({
     }
   }
 
+  // Profile announcements (F10b) are bookkeeping: no bubble, no day separator.
+  const visibleMessages = messages.filter(isVisibleMessage);
+
   return (
     <>
       <div
@@ -117,11 +122,11 @@ export function ConversationView({
           gap: "0.5rem",
         }}
       >
-        {messages.map((m, index) => {
+        {visibleMessages.map((m, index) => {
           // A day separator whenever a message starts a new day.
           const separator =
             index === 0 ||
-            dayKey(m.timestamp) !== dayKey(messages[index - 1].timestamp)
+            dayKey(m.timestamp) !== dayKey(visibleMessages[index - 1].timestamp)
               ? formatDaySeparator(m.timestamp, i18n.language, t)
               : undefined;
           const isMine = m.sender === selfId;

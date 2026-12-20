@@ -448,6 +448,50 @@ test("a group-invitation message shows an 'invites you to' preview", async ({
   expect(notifications[0].options.body).toBe("Invites you to Book Club");
 });
 
+test("a member-profile message shows an 'updated the profile' preview", async ({
+  page,
+}) => {
+  const key = await cryptoService.generateSymmetricKey();
+  const encryptedContent = await cryptoService.encryptMessage(
+    JSON.stringify({
+      type: "member-profile",
+      documentId: "copy-1",
+    }),
+    key,
+  );
+  const record = await buildRecord({
+    "chat-laura": {
+      owner: MARY_ID,
+      chatId: "chat-laura",
+      key,
+      title: "Laura",
+      route: "/chats/laura-id",
+      group: false,
+    },
+  });
+
+  await setupMarysDevice(page);
+  await routeRecoveryKey(page);
+  await routeMessage(page, MARY_ID, "chat-laura", messageId(6), {
+    sender: "laura-id",
+    content: encryptedContent,
+  });
+
+  const { notifications } = await callHandlePush(
+    page,
+    {
+      type: "message",
+      recipient: MARY_ID,
+      owner: MARY_ID,
+      chatId: "chat-laura",
+      messageId: messageId(6),
+    },
+    record,
+  );
+
+  expect(notifications[0].options.body).toBe("Updated the profile");
+});
+
 test("a long message preview is truncated to 120 characters", async ({
   page,
 }) => {

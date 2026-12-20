@@ -92,6 +92,12 @@ export interface GroupEntry {
   // Own UserId on `chatOrigin` (its ForeignUserMapping) and the address that mapping is bound
   // to, if known - needed to renew the guest session there (rememberAddress).
   self?: { userId: string; address?: string };
+  // F10b: only for a group on another server - the copy of the own public profile attached
+  // there as a guest, and the revision of the public profile it was made from. A changed
+  // profile gets a new copy (a guest never changes what it attached).
+  // `announced: false` = attached but the `member-profile` message is still to be sent (absent
+  // = announced).
+  profileCopy?: { documentId: string; revision: string; announced?: boolean };
 }
 
 export interface FolderMetadata extends BaseMetadata {

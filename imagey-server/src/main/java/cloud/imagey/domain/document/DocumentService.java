@@ -25,7 +25,9 @@ import org.apache.logging.log4j.Logger;
 
 import cloud.imagey.domain.document.AccessPath.Hop;
 import cloud.imagey.domain.encryption.EncryptedSharedKey;
+import cloud.imagey.domain.federation.FederationSettings;
 import cloud.imagey.domain.user.User;
+import cloud.imagey.infrastructure.PayloadTooLargeException;
 import cloud.imagey.infrastructure.PreconditionFailedException;
 import cloud.imagey.infrastructure.ResourceConflictException;
 import cloud.imagey.infrastructure.ResourceForbiddenException;
@@ -39,6 +41,9 @@ public class DocumentService {
 
     @Inject
     private DocumentRepository documentRepository;
+
+    @Inject
+    private FederationSettings federationSettings;
 
     /**
      * Adds a freshly uploaded document to an existing folder: the new document's metadata, content
@@ -98,6 +103,70 @@ public class DocumentService {
         LOG.info("Stored document {} for {} in folder {}/{}.",
             documentId.id(), caller.id().id(), folderOwner.id().id(), folderId.id());
         return documentRepository.etagOf(upload.folderContent());
+    }
+
+    /**
+     * Attaches a document to {@code caller}'s own tree without adding it to a folder (F10a): the
+     * document, its files and its key entry {@code {issuer, kid}} are stored in {@code caller}'s
+     * tree and nothing is written to any other tree. This is the one upload a guest of another
+     * server may do (ADR 0013 A14).
+     *
+     * <p>The key entry names the document the new one belongs to (a group). It is accepted only if
+     * {@code caller} belongs to that document: {@code caller} owns it, or holds a direct grant on it
+     * (a member). The target's settings document never counts for anyone but its owner, as its key
+     * slot is the one its owner can plant a grant in for anyone. A guest is held to the limits of
+     * {@link FederationSettings}.
+     *
+     * @throws ResourceForbiddenException if {@code caller} does not belong to the target; the answer
+     *         is the same whether or not the target exists
+     * @throws ResourceNotFoundException  if {@code caller} owns a target that does not exist
+     * @throws ResourceConflictException  if {@code caller} has a document with this id already, or a
+     *                                    guest has reached the limit of documents
+     * @throws PayloadTooLargeException   if a guest's upload is larger than the limit
+     */
+    public void attachDocument(User caller, DocumentAttachment attachment, boolean guest) {
+        if (attachment.documentId() == null || attachment.sharedKey() == null) {
+            throw new ValidationException("documentId, key and document are required.");
+        }
+        EncryptedSharedKey sharedKey = attachment.sharedKey();
+        User targetOwner = sharedKey.issuer();
+        DocumentId target = new DocumentId(sharedKey.kid().id());
+        requireBelongsTo(caller, targetOwner, target);
+        if (guest) {
+            requireWithinGuestLimits(caller, attachment);
+        }
+        DocumentId documentId = attachment.documentId();
+        if (documentRepository.documentExists(caller, documentId)) {
+            throw new ResourceConflictException("Document " + documentId.id() + " already exists.");
+        }
+
+        documentRepository.persist(caller, documentId, attachment.documentContent());
+        attachment.files().forEach((name, content) -> documentRepository.persist(caller, documentId, name, content));
+        documentRepository.create(caller, documentId, sharedKey);
+        LOG.info("Attached document {} for {} to {}/{}.",
+            documentId.id(), caller.id().id(), targetOwner.id().id(), target.id());
+    }
+
+    private void requireBelongsTo(User caller, User targetOwner, DocumentId target) {
+        if (caller.equals(targetOwner)) {
+            if (!documentRepository.documentExists(caller, target)) {
+                throw new ResourceNotFoundException("Document " + target.id() + " does not exist.");
+            }
+            return;
+        }
+        boolean isSettingsDocument = target.id().equals(targetOwner.id().id());
+        if (isSettingsDocument || !documentRepository.hasDirectGrant(targetOwner, target, caller)) {
+            throw new ResourceForbiddenException("Not allowed to attach to " + target.id() + ".");
+        }
+    }
+
+    private void requireWithinGuestLimits(User caller, DocumentAttachment attachment) {
+        if (attachment.size() > federationSettings.guestMaxUploadBytes()) {
+            throw new PayloadTooLargeException("A guest upload of " + attachment.size() + " bytes is too large.");
+        }
+        if (documentRepository.countDocuments(caller) >= federationSettings.guestMaxDocuments()) {
+            throw new ResourceConflictException("Guest " + caller.id().id() + " has reached the limit of documents.");
+        }
     }
 
     /** @return the folder's metadata as read for this request - its {@code version} feeds the CAS write above */

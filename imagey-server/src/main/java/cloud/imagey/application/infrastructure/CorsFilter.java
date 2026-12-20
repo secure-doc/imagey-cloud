@@ -18,6 +18,7 @@ package cloud.imagey.application.infrastructure;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -36,6 +37,19 @@ import cloud.imagey.domain.user.DomainName;
 @Provider
 @ApplicationScoped
 public class CorsFilter implements ContainerResponseFilter {
+
+    /**
+     * The headers of a guest response (a foreign origin, ADR 0013 A4). Public so that a filter that
+     * answers before JAX-RS (GuestBodyLimitFilter) can set the same ones: without them the browser
+     * hides the status from the guest's client.
+     */
+    public static final Map<String, String> GUEST_HEADERS = Map.of(
+        "Access-Control-Allow-Origin", "*",
+        "Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, DELETE, OPTIONS",
+        "Access-Control-Allow-Headers", "authorization, content-type, access-path, if-match, prefer, notify",
+        "Access-Control-Expose-Headers", "ETag, Location, Last-Modified",
+        "Access-Control-Max-Age", "7200",
+        "Vary", "Origin");
 
     @Inject
     private DomainNameProvider domainNameProvider;
@@ -95,14 +109,7 @@ public class CorsFilter implements ContainerResponseFilter {
     }
 
     private void addGuestHeaders(ContainerResponseContext responseContext) {
-        responseContext.getHeaders().add("Access-Control-Allow-Origin", "*");
-        responseContext.getHeaders().add("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, DELETE, OPTIONS");
-        responseContext.getHeaders().add(
-            "Access-Control-Allow-Headers",
-            "authorization, content-type, access-path, if-match, prefer, notify");
-        responseContext.getHeaders().add("Access-Control-Expose-Headers", "ETag, Location, Last-Modified");
-        responseContext.getHeaders().add("Access-Control-Max-Age", "7200");
-        responseContext.getHeaders().add("Vary", "Origin");
+        GUEST_HEADERS.forEach((name, value) -> responseContext.getHeaders().add(name, value));
     }
 
     /** The method the browser is going to use: for a preflight the one it asks about. */

@@ -12,6 +12,7 @@ import DocumentMetadata, {
 import {
   DocumentRepository,
   documentRepository,
+  HttpError,
   PreconditionFailedError,
 } from "./DocumentRepository";
 
@@ -46,6 +47,43 @@ export interface StoreResult {
 }
 
 export type DocumentService = ReturnType<typeof createDocumentService>;
+
+// Thrown by attachCopy when the server refuses another document because the guest has used up
+// its quota there.
+export class GuestQuotaExceeded extends Error {
+  constructor() {
+    super("Guest quota exceeded");
+    this.name = "GuestQuotaExceeded";
+  }
+}
+
+// The metadata properties that name a file of the document, for the types that may be copied
+// into a group on another server. Anything else (a folder lists its children and the contacts
+// it is shared with) is not copied: the copy would disclose names and structure.
+function copyableFileProperties(source: DocumentMetadata): string[] {
+  switch (source.type) {
+    case "image":
+      return ["contentId", "smallImageId", "mediumImageId"];
+    case "file":
+      return ["contentId"];
+    case "publicProfile":
+      return ["avatarId"];
+    default:
+      throw new Error(`A ${source.type} cannot be copied to another server`);
+  }
+}
+
+// What attachCopy needs of the service the original lives on (a named type: the service's own
+// type would refer to itself).
+interface FileReader {
+  loadFileContent: (
+    owner: string,
+    documentId: string,
+    fileId: string,
+    documentKey: JsonWebKey,
+    accessPath?: string,
+  ) => Promise<ArrayBuffer>;
+}
 
 // One service per server: the services talk to whatever repository they are given
 // (own server or, via a guest session, another one - ADR 0013, F8).
@@ -276,6 +314,85 @@ export function createDocumentService(
       }
       // Unreachable: the final iteration either returns or rethrows.
       throw new PreconditionFailedError("Folder update retries exhausted");
+    },
+
+    // Copies `source` (an image, file or public profile this service's counterpart `sourceService`
+    // can read) into the tree of `userId` on THIS service's server, with a new id, a new document
+    // key and new file ids, and attaches it there without a folder (F10a/F10b). The one key
+    // entry `{issuer, kid}` is wrapped with `wrappingKey` (the group key): whoever belongs to
+    // the group can read the copy, nobody learns the key of the original. Resolves with where
+    // the copy lives, for the message that announces it.
+    attachCopy: async (
+      userId: string,
+      source: DocumentMetadata,
+      sourceService: FileReader,
+      wrappingKey: JsonWebKey,
+      issuer: string,
+      kid: string,
+    ): Promise<{ documentId: string; owner: string }> => {
+      const documentKey = await cryptoService.generateSymmetricKey();
+      const documentId = cryptoService.generateUuid();
+      // [property of the metadata, new id] for every file the document has.
+      const renewed: Record<string, string> = {};
+      const fileIds: string[] = [];
+      const sourceFileIds: string[] = [];
+      const fileProperties = copyableFileProperties(source);
+      for (const property of fileProperties) {
+        const current = (
+          source as unknown as Record<string, string | undefined>
+        )[property];
+        if (!current) continue;
+        sourceFileIds.push(current);
+        renewed[property] = cryptoService.generateUuid();
+        fileIds.push(renewed[property]);
+      }
+      const contents = await Promise.all(
+        sourceFileIds.map((fileId) =>
+          sourceService.loadFileContent(
+            source.owner,
+            source.documentId,
+            fileId,
+            source.key,
+          ),
+        ),
+      );
+      const metadata = {
+        ...source,
+        ...renewed,
+        documentId,
+        owner: userId,
+        key: documentKey,
+      } as Record<string, unknown>;
+      // The revision and the server are facts about the original, not content.
+      delete metadata.revision;
+      delete metadata.origin;
+      const encrypted = await cryptoService.encryptDocument(documentKey, [
+        new TextEncoder().encode(JSON.stringify(metadata)).buffer,
+        ...contents,
+      ]);
+      try {
+        await repository.attachDocument(
+          userId,
+          documentId,
+          encrypted[0],
+          {
+            issuer,
+            kid,
+            sharedKey: await cryptoService.encryptKey(documentKey, wrappingKey),
+          },
+          fileIds.map((filename, index) => ({
+            filename,
+            buffer: encrypted[index + 1],
+          })),
+        );
+      } catch (e) {
+        // 409: the guest has as many documents on that server as it may have.
+        if (e instanceof HttpError && e.status === 409) {
+          throw new GuestQuotaExceeded();
+        }
+        throw e;
+      }
+      return { documentId, owner: userId };
     },
 
     // Encrypts and uploads a new file for an EXISTING document (e.g. a

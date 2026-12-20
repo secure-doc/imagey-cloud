@@ -211,3 +211,39 @@ Refines decision 7. Implementation plan: `docs/plans/f9-federated-groups.md`.
   The button is disabled with a hint; `shareDocumentIntoGroup` refuses.
 - **Push** across servers stays out (ADR 0013 A8): the bell of such a group is
   struck through and the notification keyring skips it.
+
+## Amendment (2026-12-20, F10): contributions of members from other servers
+
+Lifts the limit of the F9 amendment for groups. Implementation plan:
+`docs/plans/f10-guest-contributions.md`, protocol: ADR 0013 A14.
+
+- **Images** are shared as a **copy** with a new key in the guest's own tree on
+  the group's server, with the key entry `{issuer: groupOwner, kid: groupId}`.
+  The message names the copy (`owner` = the own id on the group's server) and
+  carries no `origin`.
+- **Profile copy, one per group.** On opening a group on another server the
+  client attaches a copy of the own public profile (name, avatar) if none exists
+  yet or the profile changed since (`GroupEntry.profileCopy {documentId,
+  revision, announced?}`, revision = ETag of the public profile). The copy is
+  remembered **before** it is announced (`announced: false`), so a failed
+  announcement is made up for at the next opening instead of attaching another
+  copy. It announces the copy with
+  a message `{"type":"member-profile","documentId"}` without push (empty
+  `notify`). The conversation hides these messages; the reader assigns one to its
+  **sender** (set by the server, not forgeable), loads it from the sender's tree
+  and lets the newest one of a sender count. A changed profile gets a **new**
+  copy; the old one stays (a guest cannot delete; known gap, solved with a later
+  deletion of own documents).
+- **Display order of a member:** public profile in the group, then profile copy,
+  then `memberNames`, then "Unknown member".
+- **Known gap:** the announcement is a message, so the server counts it as
+  activity: `HEAD …/messages` (`Last-Modified`) moves the group up in other
+  members' chat lists after a profile change. The open conversation and its live
+  activity ignore it (`isVisibleMessage`); a clean answer would need the server
+  to know the message type.
+- **Errors when sharing** (413 too large, "you cannot share more files in this
+  group" for the guest's quota, anything else) are shown in every chat, not only
+  in federated groups. Only an image or file is copied: `attachCopy` refuses
+  every other type (a folder would disclose its structure and who it is shared
+  with); the share dialog does not list folders anyway.
+- `FederatedGroupShareUnsupported` and the disabled button are gone.

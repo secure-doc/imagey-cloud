@@ -35,6 +35,7 @@ import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
@@ -56,7 +57,9 @@ import org.apache.cxf.jaxrs.ext.multipart.Multipart;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import cloud.imagey.application.authentication.SessionGuest;
 import cloud.imagey.domain.document.AccessPath;
+import cloud.imagey.domain.document.DocumentAttachment;
 import cloud.imagey.domain.document.DocumentId;
 import cloud.imagey.domain.document.DocumentRepository;
 import cloud.imagey.domain.document.DocumentService;
@@ -70,6 +73,7 @@ import cloud.imagey.domain.encryption.EncryptedSharedKey;
 import cloud.imagey.domain.token.Kid;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.infrastructure.ResourceConflictException;
+import cloud.imagey.infrastructure.ResourceForbiddenException;
 
 @ApplicationScoped
 @Path("{userId}/documents")
@@ -238,17 +242,21 @@ public class DocumentResource {
         @Context UriInfo uriInfo,
         @PathParam("userId") User user,
         @Multipart("metadata") UploadMetadata metadata,
-        @Multipart("folder") EncryptedContent folderContent,
+        @Multipart(value = "folder", required = false) EncryptedContent folderContent,
         @Multipart("document") EncryptedContent documentContent,
         List<Attachment> files) throws IOException {
 
-        Map<FileName, EncryptedContent> uploadedFiles = new LinkedHashMap<>();
-        for (Attachment attachment: ofNullable(files).orElseGet(List::of)) {
-            if (attachment.getContentDisposition().getFilename() != null) {
-                uploadedFiles.put(
-                    new FileName(attachment.getContentDisposition().getFilename()),
-                    new EncryptedContent(attachment.getObject(byte[].class)));
-            }
+        Map<FileName, EncryptedContent> uploadedFiles = uploadedFiles(files);
+        boolean guest = SessionGuest.of(httpRequest).isPresent();
+        requireFolderPartsTogether(metadata, folderContent != null);
+        if (folderContent == null) {
+            documentService.attachDocument(
+                user, new DocumentAttachment(metadata.documentId(), documentContent, metadata.key(), uploadedFiles), guest);
+            return created(uriInfo.getAbsolutePathBuilder().path(metadata.documentId().id()).build()).build();
+        }
+        if (guest) {
+            // A guest has no folders on this server and may not write into anyone's.
+            throw new ResourceForbiddenException("A guest may only attach documents.");
         }
 
         DocumentUpload upload = new DocumentUpload(
@@ -268,5 +276,26 @@ public class DocumentResource {
         // no extra read here) - the client chains another change onto it without a re-read, and a
         // retry after a 412 lands on a known-fresh value.
         return created(location).tag(new EntityTag(folderETag)).build();
+    }
+
+    private static Map<FileName, EncryptedContent> uploadedFiles(List<Attachment> files) throws IOException {
+        Map<FileName, EncryptedContent> uploadedFiles = new LinkedHashMap<>();
+        for (Attachment attachment: ofNullable(files).orElseGet(List::of)) {
+            if (attachment.getContentDisposition().getFilename() != null) {
+                uploadedFiles.put(
+                    new FileName(attachment.getContentDisposition().getFilename()),
+                    new EncryptedContent(attachment.getObject(byte[].class)));
+            }
+        }
+        return uploadedFiles;
+    }
+
+    // Either a folder upload (folder, folderOwner and folderId) or an attach (none of the three).
+    private static void requireFolderPartsTogether(UploadMetadata metadata, boolean hasFolder) {
+        boolean hasTarget = metadata.folderOwner() != null && metadata.folderId() != null;
+        boolean hasPartOfTarget = metadata.folderOwner() != null || metadata.folderId() != null;
+        if (hasFolder ? !hasTarget : hasPartOfTarget) {
+            throw new BadRequestException("A folder upload needs folderOwner, folderId and folder together.");
+        }
     }
 }

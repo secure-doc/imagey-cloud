@@ -4,7 +4,7 @@ import { repositoriesFor } from "../api/repositoriesFor";
 import { servicesFor } from "../api/servicesFor";
 import { federationProvider } from "../federation/federationProvider";
 import { placeOf } from "../federation/whereabouts";
-import { BaseMetadata, GroupEntry } from "../document/DocumentMetadata";
+import DocumentMetadata, { GroupEntry } from "../document/DocumentMetadata";
 import {
   documentRepository,
   PreconditionFailedError,
@@ -28,22 +28,12 @@ const MAX_GROUP_UPDATE_RETRIES = 3;
 // updateGroupMetadata below for why this can't go through updateChatList.
 const MAX_GROUP_CREATE_RETRIES = 3;
 
-// Thrown when a document is to be shared into a group on another server (ADR 0019
-// amendment, F9): only the group's own server can check the two-hop Access-Path, and a guest
-// has no tree there to put the key entry in.
 // Thrown when joining a group on another server would need another address than the one this
 // account is already known by there (only one is kept per server).
 export class OtherAddressInUseError extends Error {
   constructor(origin: string) {
     super("This account is already known by another address at " + origin);
     this.name = "OtherAddressInUseError";
-  }
-}
-
-export class FederatedGroupShareUnsupported extends Error {
-  constructor() {
-    super("Sharing into a group on another server is not supported");
-    this.name = "FederatedGroupShareUnsupported";
   }
 }
 
@@ -511,21 +501,109 @@ export const groupService = {
     return { list, revision };
   },
 
+  // F10b: makes sure the group on another server has a current copy of the own public profile
+  // (name, avatar) from this guest: the group's other members cannot reach the original. The
+  // copy is attached like a shared image, announced by a `member-profile` message (no push) and
+  // remembered in the GroupEntry together with the revision it was made from; a changed profile
+  // gets a NEW copy. Does nothing for a group on the own server, without name and avatar, or when
+  // the copy is current. Resolves with the new chat list when it wrote one.
+  ensureProfileCopy: async (
+    userId: UserId,
+    group: GroupEntry,
+    groupKey: JsonWebKey,
+    publicProfile: PublicProfile,
+    chatsDocument: ChatsDocumentState,
+  ): Promise<{ list: ChatList; revision: string | null } | undefined> => {
+    const origin = group.chatOrigin;
+    if (!origin) {
+      return undefined;
+    }
+    if (!publicProfile.name && !publicProfile.avatarId) {
+      return undefined;
+    }
+    const selfId = group.self?.userId ?? userId;
+    const services = servicesFor(origin);
+    const announce = (documentId: string) =>
+      services.messages.sendEncryptedMessage(
+        selfId,
+        group.owner,
+        group.groupId,
+        JSON.stringify({ type: "member-profile", documentId }),
+        groupKey,
+      );
+    const remember = (
+      document: ChatsDocumentState,
+      profileCopy: NonNullable<GroupEntry["profileCopy"]>,
+    ) =>
+      updateChatList(userId, document, (current) => ({
+        ...current,
+        groups: current.groups.map((g) =>
+          g.groupId === group.groupId ? { ...g, profileCopy } : g,
+        ),
+      }));
+
+    const known = group.profileCopy;
+    if (known?.revision === publicProfile.revision) {
+      if (known.announced !== false) {
+        return undefined;
+      }
+      // An earlier run attached the copy but did not announce it: do not attach another one.
+      await announce(known.documentId);
+      return remember(chatsDocument, { ...known, announced: true });
+    }
+
+    const copy = await services.documents.attachCopy(
+      selfId,
+      publicProfile,
+      documentService,
+      groupKey,
+      group.owner,
+      group.groupId,
+    );
+    // Remembered before it is announced, so a failure in between costs only the announcement.
+    const stored = await remember(chatsDocument, {
+      documentId: copy.documentId,
+      revision: publicProfile.revision,
+      announced: false,
+    });
+    await announce(copy.documentId);
+    return remember(
+      { ...chatsDocument, ...stored.list, revision: stored.revision },
+      {
+        documentId: copy.documentId,
+        revision: publicProfile.revision,
+        announced: true,
+      },
+    );
+  },
+
   // Shares a document into a group (ADR 0019 decision 4): one key entry in
   // the sharer's tree, `{issuer: groupOwnerId, kid: groupId}` instead of one
   // per member - readers prove membership with an Access-Path
   // (FolderContext.buildGroupAccessPath) instead of a direct grant.
+  //
+  // In a group on another server (`origin`, F10a) the sharer has no tree to put the key entry
+  // in, and the server there cannot check an Access-Path that starts on ours. So a COPY with
+  // its own key is attached to the sharer's own guest tree there (`selfId`), and the caller
+  // announces that copy instead of the original: the result says where it lives.
   shareDocumentIntoGroup: async (
     userId: string,
-    document: Pick<BaseMetadata, "documentId" | "key">,
+    document: DocumentMetadata,
     groupOwnerId: string,
     groupId: string,
     groupKey: JsonWebKey,
-    // The group's server, if it is not the own one: sharing is not possible there (F9).
     origin?: string,
-  ): Promise<void> => {
+    selfId: string = userId,
+  ): Promise<{ documentId: string; owner: string } | void> => {
     if (origin) {
-      throw new FederatedGroupShareUnsupported();
+      return servicesFor(origin).documents.attachCopy(
+        selfId,
+        document,
+        documentService,
+        groupKey,
+        groupOwnerId,
+        groupId,
+      );
     }
     return documentService.shareDocument(
       userId,

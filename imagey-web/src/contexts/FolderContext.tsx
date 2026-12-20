@@ -132,7 +132,9 @@ function encodeAccessPath(hops: Hop[]): string {
  * shape {@code buildAccessPath} emits for a folder share, just built directly
  * instead of walked off the folder registry (groups are not folders, so they
  * are not registered there). Returns {@code undefined} - "send no header" -
- * when {@code sharerId} is the caller (their own document, no share to prove).
+ * when {@code sharerId} is the caller (their own document, no share to prove) - unless
+ * {@code proveOwn}: a guest's own copy on the group's server (F10a) lies in a tree the guest
+ * does not own as a user of that server, so it needs the chain like anybody else's.
  */
 export function buildGroupAccessPath(
   userId: string,
@@ -140,8 +142,9 @@ export function buildGroupAccessPath(
   sharerId: string,
   groupId: string,
   groupOwnerId: string,
+  proveOwn = false,
 ): string | undefined {
-  if (!sharerId || sharerId === userId) {
+  if (!sharerId || (sharerId === userId && !proveOwn)) {
     return undefined;
   }
   return encodeAccessPath([

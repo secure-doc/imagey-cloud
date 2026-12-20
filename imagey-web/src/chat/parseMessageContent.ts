@@ -30,6 +30,12 @@ export type ParsedMessageContent =
       address?: string;
     }
   | {
+      // F10b: a guest announces the copy of his public profile attached on the group's server.
+      // Read as the sender's own document, so only the id travels.
+      type: "member-profile";
+      documentId: string;
+    }
+  | {
       type: "shared-folder";
       documentId: string;
       owner: string;
@@ -97,6 +103,19 @@ export function parseMessageContent(content: string): ParsedMessageContent {
     } catch {
       // fall through to plain text
     }
+  } else if (content.startsWith('{"type":"member-profile"')) {
+    try {
+      const payload = JSON.parse(content);
+      if (
+        typeof payload.documentId !== "string" ||
+        !/^[\w-]{1,64}$/.test(payload.documentId)
+      ) {
+        throw new TypeError("Invalid member profile");
+      }
+      return { type: "member-profile", documentId: payload.documentId };
+    } catch {
+      // fall through to plain text
+    }
   } else if (content.startsWith('{"type":"group-invitation"')) {
     try {
       const payload = JSON.parse(content);
@@ -116,4 +135,10 @@ export function parseMessageContent(content: string): ParsedMessageContent {
     }
   }
   return { type: "text", content };
+}
+
+// Whether a message is shown in a conversation: profile announcements (F10b) are bookkeeping, they
+// get no bubble, no day separator and do not count as activity.
+export function isVisibleMessage(message: { content: string }): boolean {
+  return parseMessageContent(message.content).type !== "member-profile";
 }

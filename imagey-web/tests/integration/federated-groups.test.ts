@@ -12,6 +12,7 @@ import {
   messageId,
   messageTimestamp,
   MARY_ID,
+  routeGeneratedDocument,
   routeMarysAuth,
   TestData,
 } from "./setup";
@@ -30,6 +31,8 @@ const CHAT = "chat-alice-mary";
 const GROUP = "group-team";
 const ALICE_PP = "alices-public-profile";
 const MARY_ADDRESS = "mary@imagey.cloud";
+const OWN_PP = "marys-own-public-profile";
+const CAROL_COPY = "carols-profile-copy";
 const CHATS_ID = TestData.mary.settings!.chats;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -70,6 +73,7 @@ interface Seen {
   url: string;
   headers: Record<string, string>;
   body: string | null;
+  buffer: Buffer | null;
 }
 
 async function seen(route: Route): Promise<Seen> {
@@ -79,6 +83,7 @@ async function seen(route: Route): Promise<Seen> {
     url: request.url(),
     headers: await request.allHeaders(),
     body: request.postData(),
+    buffer: request.postDataBuffer(),
   };
 }
 
@@ -107,6 +112,19 @@ interface Story {
   groupKeyFailsOnce?: boolean;
   // The server the invitation in the chat names for the group.
   invitationOrigin?: string;
+  // F10: the copy of mary's public profile that she attached to the group at A earlier, and the
+  // revision of the profile it was made from (the joinedWithoutAddress entry).
+  profileCopy?: { documentId: string; revision: string; announced?: boolean };
+  // F10: mary has a profile copy in ANOTHER group at A (same revision) - the opened group has none.
+  copyInOtherGroup?: boolean;
+  // F10: the answer of A to an attached document.
+  attachStatus?: number;
+  // F10: mary has a name, so a copy of her public profile makes sense; its current revision.
+  ownProfileRevision?: string | null;
+  // F10: carol, a member from another server, announced a copy of her public profile.
+  carolsCopy?: boolean;
+  // F10: the name in mary's public profile (default "Mary").
+  ownProfileName?: string;
 }
 
 // Everything the app asks the own server and A for. Returns what was seen.
@@ -121,6 +139,12 @@ async function routeStory(page: Page, story: Story = {}) {
     joinedWithoutAddress = false,
     localChat,
     groupKeyFailsOnce = false,
+    profileCopy,
+    copyInOtherGroup = false,
+    attachStatus,
+    ownProfileRevision = null,
+    carolsCopy = false,
+    ownProfileName = "Mary",
   } = story;
   const own = {
     keyEntries: [] as Seen[],
@@ -136,6 +160,8 @@ async function routeStory(page: Page, story: Story = {}) {
     groupMessages: [] as Seen[],
     posts: [] as Seen[],
     profile: [] as Seen[],
+    attached: [] as Seen[],
+    copyReads: [] as Seen[],
   };
   const settingsKey = TestData.mary.settingsKey!;
   const chatsKey = await generateAesGcmKeyJwk();
@@ -168,7 +194,24 @@ async function routeStory(page: Page, story: Story = {}) {
             groupKey,
             chatOrigin: A,
             self: { userId: MARY_A },
+            ...(profileCopy ? { profileCopy } : {}),
           },
+          ...(copyInOtherGroup
+            ? [
+                {
+                  groupId: "group-other",
+                  owner: ALICE_A,
+                  name: "Other",
+                  groupKey,
+                  chatOrigin: A,
+                  self: { userId: MARY_A },
+                  profileCopy: {
+                    documentId: "copy-in-other",
+                    revision: '"pp-1"',
+                  },
+                },
+              ]
+            : []),
         ]
       : groups,
   });
@@ -220,6 +263,45 @@ async function routeStory(page: Page, story: Story = {}) {
     own.principals.push(await seen(route));
     await route.fulfill({ status: 200, json: { userId: ALICE_B } });
   });
+  if (ownProfileRevision !== null) {
+    // mary's private profile and her public profile, as the profile copy reads them
+    const profileId = TestData.mary.settings!.profile;
+    const profileKey = await generateAesGcmKeyJwk();
+    const publicKey = await generateAesGcmKeyJwk();
+    const profileContent = await encryptedDocument(profileKey, {
+      type: "profile",
+      name: "Profile",
+      emails: [MARY_ADDRESS],
+      publicProfileId: OWN_PP,
+    });
+    const publicContent = await encryptedDocument(publicKey, {
+      type: "publicProfile",
+      name: ownProfileName,
+    });
+    await routeGeneratedDocument(
+      page,
+      profileId,
+      profileContent,
+      MARY_ID,
+      await encryptKeyEnvelope(profileKey, settingsKey),
+    );
+    await page.route(`**/users/${MARY_ID}/documents/${OWN_PP}`, (route) =>
+      route.fulfill({
+        status: 200,
+        headers: { ETag: ownProfileRevision },
+        contentType: "application/octet-stream",
+        body: publicContent,
+      }),
+    );
+    await page.route(
+      `**/users/${MARY_ID}/documents/${OWN_PP}/keys/${profileId}`,
+      async (route) =>
+        route.fulfill({
+          status: 200,
+          json: { sharedKey: await encryptKeyEnvelope(publicKey, profileKey) },
+        }),
+    );
+  }
   await page.route(
     new RegExp(`/users/${MARY_ID}/documents/[^/]+/keys$`),
     async (route) => {
@@ -341,6 +423,11 @@ async function routeStory(page: Page, story: Story = {}) {
     name: "Chat",
     publicProfiles: { [MARY_A]: "marys-public-profile", [ALICE_A]: ALICE_PP },
   });
+  const carolsKey = await generateAesGcmKeyJwk();
+  const carolsContent = await encryptedDocument(carolsKey, {
+    type: "publicProfile",
+    name: "Carol Copy",
+  });
   const profileContent = await encryptedDocument(ppKey, {
     type: "publicProfile",
     name: "Alice",
@@ -453,6 +540,51 @@ async function routeStory(page: Page, story: Story = {}) {
       return respond({
         status: 200,
         json: url.searchParams.has("sinceId") ? [] : encryptedGroupMessages,
+      });
+    }
+    // what a guest attaches to the group: a document without a folder, in her own tree at A
+    if (path === `/users/${MARY_A}/documents` && request.method() === "POST") {
+      remote.attached.push(await seen(route));
+      if (attachStatus) {
+        return respond({ status: attachStatus });
+      }
+      const id = `copy-${remote.attached.length}`;
+      return respond({
+        status: 201,
+        headers: { Location: `${path}/${id}` },
+      });
+    }
+    // the guest's own copy: reached through the group like anybody else's
+    if (
+      request.method() === "GET" &&
+      path.startsWith(`/users/${MARY_A}/documents/`)
+    ) {
+      remote.copyReads.push(await seen(route));
+      return respond({ status: 404 });
+    }
+    // carol's copy of her profile, attached to the group: key under the group
+    // (alice announces one too in the test that her public profile wins over it)
+    const copyOwners = [CAROL_A, ALICE_A];
+    if (
+      carolsCopy &&
+      copyOwners.some((o) => path === `/users/${o}/documents/${CAROL_COPY}`)
+    ) {
+      return respond({
+        status: 200,
+        headers: { ETag: '"copy-1"' },
+        contentType: "application/octet-stream",
+        body: carolsContent,
+      });
+    }
+    if (
+      carolsCopy &&
+      copyOwners.some(
+        (o) => path === `/users/${o}/documents/${CAROL_COPY}/keys/${GROUP}`,
+      )
+    ) {
+      return respond({
+        status: 200,
+        json: { sharedKey: await encryptKeyEnvelope(carolsKey, groupKey) },
       });
     }
     // alice's profile, shared into her group: reached with the Access-Path, key under the group.
@@ -617,4 +749,437 @@ test("a join that fails after the address was taken in leaves nothing behind", a
   await page.getByRole("link", { name: "Open", exact: true }).click();
   await expect(bubble(page, "Hi all")).toBeVisible();
   expect(remote.sessions.length).toBeGreaterThan(1);
+});
+
+// ---- F10: contributions of a guest to a group on another server ----
+
+const ROOT_ID = TestData.mary.settings!.documents;
+const ROOT_KEY = TestData.mary.documents[0].key!;
+const BEACH_ID = "bb66aba3-8338-4ef4-a6f8-43ed0b39ecd3";
+const BEACH_KEY = TestData.mary.documents[2].key!;
+const BEACH_NAME = "beach-1836467_1920.jpg";
+
+// mary's root folder with the beach image, as the picker loads it, and the image itself.
+async function routeOwnBeachImage(page: Page) {
+  await routeGeneratedDocument(
+    page,
+    ROOT_ID,
+    await encryptedDocument(ROOT_KEY, {
+      type: "folder",
+      name: "Documents",
+      documents: [
+        {
+          documentId: BEACH_ID,
+          name: BEACH_NAME,
+          type: "image",
+          mimeType: "image/jpeg",
+          mediumImageId: "7468168e-b3a6-49bf-9d1d-4f3f7e1bfef0",
+          sharedKey: {
+            sharedKey: await encryptKeyEnvelope(BEACH_KEY, ROOT_KEY),
+          },
+        },
+      ],
+    }),
+    MARY_ID,
+    await encryptKeyEnvelope(ROOT_KEY, TestData.mary.settingsKey!),
+  );
+  await page.route(`**/users/${MARY_ID}/documents/${BEACH_ID}`, (route) =>
+    route.fulfill({
+      status: 200,
+      path: `tests/images/encrypted/${BEACH_ID}/document.enc`,
+    }),
+  );
+  await page.route(
+    new RegExp(`/users/${MARY_ID}/documents/${BEACH_ID}/files/[^/]+$`),
+    (route) =>
+      route.fulfill({
+        status: 200,
+        path: `tests/images/encrypted/${BEACH_ID}/files/${route.request().url().split("/").pop()}`,
+      }),
+  );
+  await page.route(
+    `**/users/${MARY_ID}/documents/${BEACH_ID}/keys/${ROOT_ID}`,
+    (route) =>
+      route.fulfill({
+        status: 200,
+        path: `tests/images/encrypted/${BEACH_ID}/keys/${ROOT_ID}.json`,
+      }),
+  );
+}
+
+// The JSON "metadata" part and the file names of an attached document (multipart/form-data).
+function attached(upload: Seen) {
+  const raw = upload.buffer!.toString("latin1");
+  const metadata = JSON.parse(
+    /name="metadata"[^\r]*\r\n(?:[^\r]+\r\n)*\r\n(\{.*?\})\r\n--/s.exec(
+      raw,
+    )![1],
+  );
+  const files = [...raw.matchAll(/name="files"; filename="([^"]+)"/g)].map(
+    (m) => m[1],
+  );
+  return { metadata, files, hasFolder: raw.includes('name="folder"') };
+}
+
+async function decryptedPost(post: Seen, key: JsonWebKey) {
+  return JSON.parse(
+    (await aesGcmDecrypt(key, Buffer.from(post.body!, "base64"))).toString(),
+  );
+}
+
+test("a guest shares an image into a group at A as a copy with a new key", async ({
+  page,
+}) => {
+  const { remote, groupKey } = await routeStory(page, {
+    joinedWithoutAddress: true,
+  });
+  await routeOwnBeachImage(page);
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+  await page.getByRole("button", { name: "attach_file" }).click();
+  await page.getByRole("dialog").getByAltText(BEACH_NAME).click();
+
+  // The copy is attached in mary's own tree at A: no folder, bearer of the guest session.
+  await expect.poll(() => remote.attached.length).toBe(1);
+  const upload = remote.attached[0];
+  expect(upload.url).toBe(`${A}/users/${MARY_A}/documents`);
+  expect(upload.headers["authorization"]).toBe("Bearer guest-token");
+  const { metadata, files, hasFolder } = attached(upload);
+  expect(hasFolder).toBe(false);
+  expect(metadata.key.issuer).toBe(ALICE_A);
+  expect(metadata.key.kid).toBe(GROUP);
+  expect(metadata.documentId).not.toBe(BEACH_ID);
+  // an image: the original and its two scaled versions, all under new ids
+  expect(files).toHaveLength(3);
+  expect(files).not.toContain("7468168e-b3a6-49bf-9d1d-4f3f7e1bfef0");
+  // the new key is wrapped with the group key, and is not the key of the original
+  const copyKey = JSON.parse(
+    (
+      await aesGcmDecrypt(
+        groupKey,
+        Buffer.from(metadata.key.sharedKey, "base64"),
+      )
+    ).toString(),
+  );
+  expect(copyKey).not.toEqual(BEACH_KEY);
+  // the message names the copy on A, without an origin
+  await expect.poll(() => remote.posts.length).toBe(1);
+  // and the own copy is shown by proving the way through the group, as a guest owns nothing there
+  await expect.poll(() => remote.copyReads.length).toBeGreaterThan(0);
+  const proof = JSON.parse(
+    Buffer.from(
+      remote.copyReads[0].headers["access-path"],
+      "base64url",
+    ).toString(),
+  );
+  expect(proof.chain.map((hop: { doc: string }) => hop.doc)).toEqual([
+    metadata.documentId,
+    GROUP,
+  ]);
+  expect(await decryptedPost(remote.posts[0], groupKey)).toEqual({
+    type: "shared-document",
+    documentId: metadata.documentId,
+    owner: MARY_A,
+  });
+});
+
+test("a copy that A refuses as too large is reported and not announced", async ({
+  page,
+}) => {
+  const { remote } = await routeStory(page, {
+    joinedWithoutAddress: true,
+    attachStatus: 413,
+  });
+  await routeOwnBeachImage(page);
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+  await page.getByRole("button", { name: "attach_file" }).click();
+  await page.getByRole("dialog").getByAltText(BEACH_NAME).click();
+
+  await expect(
+    page.getByText("The file is too large for this group"),
+  ).toBeVisible();
+  expect(remote.posts).toEqual([]);
+});
+
+test("a full storage at A is reported, and sending again hides the message", async ({
+  page,
+}) => {
+  await routeStory(page, { joinedWithoutAddress: true, attachStatus: 409 });
+  await routeOwnBeachImage(page);
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+  await page.getByRole("button", { name: "attach_file" }).click();
+  await page.getByRole("dialog").getByAltText(BEACH_NAME).click();
+  await expect(
+    page.getByText("You cannot share more files in this group"),
+  ).toBeVisible();
+
+  await page.locator("#chat-input").fill("Hello");
+  await page.getByRole("button", { name: "send" }).click();
+  await expect(
+    page.getByText("You cannot share more files in this group"),
+  ).not.toBeVisible();
+});
+
+test("any other failure of sharing is reported in general", async ({
+  page,
+}) => {
+  await routeStory(page, { joinedWithoutAddress: true, attachStatus: 403 });
+  await routeOwnBeachImage(page);
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+  await page.getByRole("button", { name: "attach_file" }).click();
+  await page.getByRole("dialog").getByAltText(BEACH_NAME).click();
+
+  await expect(page.getByText("Sharing failed")).toBeVisible();
+});
+
+test("opening a group at A attaches a copy of the own profile and announces it without push", async ({
+  page,
+}) => {
+  const { remote, groupKey, getChats, chatsKey } = await routeStory(page, {
+    joinedWithoutAddress: true,
+    ownProfileRevision: '"pp-1"',
+  });
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+
+  await expect.poll(() => remote.attached.length).toBe(1);
+  expect(attached(remote.attached[0]).metadata.key.kid).toBe(GROUP);
+  await expect
+    .poll(() => remote.posts.some((p) => p.url.endsWith(`/${GROUP}/messages`)))
+    .toBe(true);
+  const post = remote.posts.find((p) => p.url.endsWith(`/${GROUP}/messages`))!;
+  expect(await decryptedPost(post, groupKey)).toEqual({
+    type: "member-profile",
+    documentId: attached(remote.attached[0]).metadata.documentId,
+  });
+  expect(post.headers["notify"]).toBeUndefined();
+  // remembered with the revision it was made from
+  await expect
+    .poll(async () => {
+      const stored = JSON.parse(
+        (await aesGcmDecrypt(chatsKey, getChats())).toString(),
+      );
+      return stored.groups[0].profileCopy;
+    })
+    .toEqual({
+      documentId: attached(remote.attached[0]).metadata.documentId,
+      revision: '"pp-1"',
+      announced: true,
+    });
+});
+
+test("a current copy of the profile is not made again", async ({ page }) => {
+  const { remote } = await routeStory(page, {
+    joinedWithoutAddress: true,
+    ownProfileRevision: '"pp-1"',
+    profileCopy: { documentId: "old-copy", revision: '"pp-1"' },
+    groupMessages: [{ sender: CAROL_A, content: "Hi all" }],
+  });
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+
+  await expect(bubble(page, "Hi all")).toBeVisible();
+  expect(remote.attached).toEqual([]);
+});
+
+test("a changed profile gets a new copy, the old one is left alone", async ({
+  page,
+}) => {
+  const { remote, getChats, chatsKey } = await routeStory(page, {
+    joinedWithoutAddress: true,
+    ownProfileRevision: '"pp-2"',
+    profileCopy: { documentId: "old-copy", revision: '"pp-1"' },
+  });
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+
+  await expect.poll(() => remote.attached.length).toBe(1);
+  expect(remote.attached.every((a) => a.method === "POST")).toBe(true);
+  await expect
+    .poll(async () => {
+      const stored = JSON.parse(
+        (await aesGcmDecrypt(chatsKey, getChats())).toString(),
+      );
+      return stored.groups[0].profileCopy;
+    })
+    .toEqual({
+      documentId: attached(remote.attached[0]).metadata.documentId,
+      revision: '"pp-2"',
+      announced: true,
+    });
+});
+
+test("a copy that was attached but not announced is announced without a second copy", async ({
+  page,
+}) => {
+  const { remote, groupKey, getChats, chatsKey } = await routeStory(page, {
+    joinedWithoutAddress: true,
+    ownProfileRevision: '"pp-1"',
+    profileCopy: {
+      documentId: "half-done",
+      revision: '"pp-1"',
+      announced: false,
+    },
+  });
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+
+  await expect
+    .poll(() => remote.posts.some((p) => p.url.endsWith(`/${GROUP}/messages`)))
+    .toBe(true);
+  const post = remote.posts.find((p) => p.url.endsWith(`/${GROUP}/messages`))!;
+  expect(await decryptedPost(post, groupKey)).toEqual({
+    type: "member-profile",
+    documentId: "half-done",
+  });
+  expect(remote.attached).toEqual([]);
+  await expect
+    .poll(async () => {
+      const stored = JSON.parse(
+        (await aesGcmDecrypt(chatsKey, getChats())).toString(),
+      );
+      return stored.groups[0].profileCopy;
+    })
+    .toEqual({
+      documentId: "half-done",
+      revision: '"pp-1"',
+      announced: true,
+    });
+});
+
+test("a copy made for another group does not count: every group gets its own", async ({
+  page,
+}) => {
+  const { remote, getChats, chatsKey } = await routeStory(page, {
+    joinedWithoutAddress: true,
+    ownProfileRevision: '"pp-1"',
+    copyInOtherGroup: true,
+  });
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+
+  await expect.poll(() => remote.attached.length).toBe(1);
+  expect(attached(remote.attached[0]).metadata.key.kid).toBe(GROUP);
+  await expect
+    .poll(async () => {
+      const stored = JSON.parse(
+        (await aesGcmDecrypt(chatsKey, getChats())).toString(),
+      );
+      return stored.groups.map(
+        (g: { groupId: string; profileCopy?: { documentId: string } }) => [
+          g.groupId,
+          g.profileCopy?.documentId,
+        ],
+      );
+    })
+    .toEqual([
+      [GROUP, attached(remote.attached[0]).metadata.documentId],
+      ["group-other", "copy-in-other"],
+    ]);
+});
+
+test("a profile without name and avatar gets no copy", async ({ page }) => {
+  const { remote } = await routeStory(page, {
+    joinedWithoutAddress: true,
+    ownProfileRevision: '"pp-1"',
+    ownProfileName: "",
+    groupMessages: [{ sender: CAROL_A, content: "Hi all" }],
+  });
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+
+  await expect(bubble(page, "Hi all")).toBeVisible();
+  expect(remote.attached).toEqual([]);
+});
+
+test("a member from another server shows with the name of his profile copy", async ({
+  page,
+}) => {
+  await routeStory(page, {
+    joinedWithoutAddress: true,
+    carolsCopy: true,
+    groupMessages: [
+      {
+        sender: CAROL_A,
+        content: JSON.stringify({
+          type: "member-profile",
+          documentId: CAROL_COPY,
+        }),
+      },
+      { sender: CAROL_A, content: "Hi all" },
+    ],
+  });
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+
+  await expect(bubble(page, "Hi all")).toBeVisible();
+  // the name of the copy wins over the name the group's owner wrote down
+  await expect(bubble(page, "Hi all").getByText("Carol Copy")).toBeVisible();
+  // the announcement is no message of the conversation
+  await expect(page.getByText("member-profile")).toHaveCount(0);
+  await expect(page.locator("div.elevate")).toHaveCount(1);
+});
+
+test("the public profile in the group wins over a profile copy of the same member", async ({
+  page,
+}) => {
+  await routeStory(page, {
+    joinedWithoutAddress: true,
+    carolsCopy: true,
+    groupMessages: [
+      {
+        sender: ALICE_A,
+        content: JSON.stringify({
+          type: "member-profile",
+          documentId: CAROL_COPY,
+        }),
+      },
+      { sender: ALICE_A, content: "Hi all" },
+    ],
+  });
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+
+  await expect(bubble(page, "Hi all")).toBeVisible();
+  await expect(bubble(page, "Hi all").getByText("Alice")).toBeVisible();
+  await expect(page.getByText("Carol Copy")).toHaveCount(0);
+});
+
+test("a member-profile message with an invalid document id is shown as text", async ({
+  page,
+}) => {
+  const content = JSON.stringify({
+    type: "member-profile",
+    documentId: "../../x",
+  });
+  await routeStory(page, {
+    joinedWithoutAddress: true,
+    groupMessages: [{ sender: CAROL_A, content }],
+  });
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+
+  await expect(page.getByText(content)).toBeVisible();
+});
+
+test("every share makes a copy of its own, with its own id, key and files", async ({
+  page,
+}) => {
+  const { remote } = await routeStory(page, { joinedWithoutAddress: true });
+  await routeOwnBeachImage(page);
+
+  await loginAsMaryAt(page, `/chats/groups/${GROUP}`);
+  for (const count of [1, 2]) {
+    await page.getByRole("button", { name: "attach_file" }).click();
+    await page.getByRole("dialog").getByAltText(BEACH_NAME).click();
+    await expect.poll(() => remote.attached.length).toBe(count);
+  }
+
+  const [first, second] = remote.attached.map(attached);
+  expect(second.metadata.documentId).not.toBe(first.metadata.documentId);
+  expect(second.metadata.key.sharedKey).not.toBe(first.metadata.key.sharedKey);
+  expect(second.files.some((f) => first.files.includes(f))).toBe(false);
 });

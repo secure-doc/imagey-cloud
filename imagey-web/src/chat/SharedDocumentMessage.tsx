@@ -127,6 +127,8 @@ export function SharedDocumentMessage({
           owner,
           group.groupId,
           group.groupOwnerId,
+          // on another server even the own copy is reached through the group
+          docOrigin !== undefined,
         )
       : chatAccessPath;
 

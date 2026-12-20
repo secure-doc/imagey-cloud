@@ -110,6 +110,8 @@ interface Story {
   lastActivityStatus?: number;
   // Whether alice shared the beach image from A.
   beachFromAlice?: boolean;
+  // The answer of the own server for the key entry of a shared document.
+  shareStatus?: number;
 }
 
 // Everything the app asks the own server and A for. Returns what was seen.
@@ -121,6 +123,7 @@ async function routeStory(page: Page, story: Story = {}) {
     aliceName,
     lastActivityStatus = 200,
     beachFromAlice = false,
+    shareStatus = 200,
   } = story;
   const own = {
     shares: [] as Seen[],
@@ -197,7 +200,7 @@ async function routeStory(page: Page, story: Story = {}) {
     new RegExp(`/users/${MARY_ID}/documents/[^/]+/keys$`),
     async (route) => {
       own.shares.push(await seen(route));
-      await route.fulfill({ status: 200 });
+      await route.fulfill({ status: shareStatus });
     },
   );
   await page.route(
@@ -733,6 +736,24 @@ test("an entry from before F8 gets the id of alice on the own server when sharin
   await expect.poll(() => own.shares.length).toBe(2);
   expect(own.principals).toHaveLength(1);
   expect(own.chatsPuts).toHaveLength(putsBefore);
+});
+
+test("a failing share is reported, posts no message and is hidden by the next message", async ({
+  page,
+}) => {
+  const { remote } = await routeStory(page, { shareStatus: 500 });
+  await routeOwnBeachImage(page);
+
+  await loginAsMaryAt(page, `/chats/${ALICE_A}`);
+  await page.getByRole("button", { name: "attach_file" }).click();
+  await page.getByRole("dialog").getByAltText(BEACH_NAME).click();
+
+  await expect(page.getByText("Sharing failed")).toBeVisible();
+  expect(remote.posts).toHaveLength(0);
+
+  await page.locator("#chat-input").fill("Hello");
+  await page.getByRole("button", { name: "send" }).click();
+  await expect(page.getByText("Sharing failed")).not.toBeVisible();
 });
 
 test("nothing can be shared with a contact on another server without an address", async ({

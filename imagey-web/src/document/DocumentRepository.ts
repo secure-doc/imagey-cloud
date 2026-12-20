@@ -108,6 +108,48 @@ export function createDocumentRepository(api: ApiClient) {
       });
     },
 
+    // Attaches a document to the caller's own tree without adding it to any folder (F10a):
+    // the document is only reachable through its key entry (e.g. {issuer: groupOwner,
+    // kid: groupId}). The only upload a guest on another server may do; the server checks that
+    // the caller belongs to the key entry's target.
+    attachDocument: async (
+      userId: string,
+      documentId: string,
+      documentContent: ArrayBuffer,
+      sharedKey: { issuer: string; kid: string; sharedKey: string },
+      files: { filename: string; buffer: ArrayBuffer }[],
+    ): Promise<{ documentId: string }> => {
+      const formData = new FormData();
+      formData.append(
+        "metadata",
+        new Blob([JSON.stringify({ documentId, key: sharedKey })], {
+          type: "application/json",
+        }),
+      );
+      formData.append(
+        "document",
+        new Blob([documentContent], { type: "application/octet-stream" }),
+      );
+      for (const file of files) {
+        formData.append(
+          "files",
+          new Blob([file.buffer], { type: "application/octet-stream" }),
+          file.filename,
+        );
+      }
+      const response = await api.fetch(`/users/${userId}/documents`, {
+        method: "POST",
+        body: formData,
+      });
+      return resolve(response, () => {
+        const location = response.headers.get("Location");
+        if (!location) throw new Error("No location header");
+        return Promise.resolve({
+          documentId: location.substring(location.lastIndexOf("/") + 1),
+        });
+      });
+    },
+
     loadDocument: async (
       userId: string,
       documentId: string,

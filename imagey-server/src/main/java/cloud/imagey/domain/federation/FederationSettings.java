@@ -53,6 +53,8 @@ public class FederationSettings {
     private static final String NEW_DOMAINS_PER_MINUTE = "30";
     private static final String SESSIONS_PER_MINUTE = "30";
     private static final String GUEST_SESSION_TTL = "PT15M";
+    private static final String GUEST_MAX_UPLOAD_BYTES = "26214400";
+    private static final String GUEST_MAX_DOCUMENTS = "500";
 
     @Inject
     @ConfigProperty(name = "federation.enabled", defaultValue = "false")
@@ -94,6 +96,16 @@ public class FederationSettings {
     @ConfigProperty(name = "federation.guest-session.ttl", defaultValue = GUEST_SESSION_TTL)
     private String guestSessionTtl = GUEST_SESSION_TTL;
     private Duration guestSessionLifetime = Duration.parse(GUEST_SESSION_TTL);
+
+    // F10: what a guest may store on this server: the size of one attached document with its files,
+    // and the number of documents in its tree (25 MiB and 500 unless configured)
+    @Inject
+    @ConfigProperty(name = "federation.guest.max-upload-bytes", defaultValue = GUEST_MAX_UPLOAD_BYTES)
+    private long guestMaxUploadBytes = Long.parseLong(GUEST_MAX_UPLOAD_BYTES);
+
+    @Inject
+    @ConfigProperty(name = "federation.guest.max-documents", defaultValue = GUEST_MAX_DOCUMENTS)
+    private int guestMaxDocuments = Integer.parseInt(GUEST_MAX_DOCUMENTS);
 
     // Reverse proxies (addresses or CIDR ranges) whose X-Forwarded-For is believed, besides loopback
     @Inject
@@ -149,6 +161,16 @@ public class FederationSettings {
     /** The most fetches per minute for domains that were never seen before (all callers together). */
     public int newDomainsPerMinute() {
         return newDomainsPerMinute;
+    }
+
+    /** The most bytes (document and files together) a guest may attach in one upload. */
+    public long guestMaxUploadBytes() {
+        return guestMaxUploadBytes;
+    }
+
+    /** The most documents a guest may have in its tree on this server. */
+    public int guestMaxDocuments() {
+        return guestMaxDocuments;
     }
 
     /** The lifetime of a guest token (ADR 0013 decision 4: 15 minutes unless configured). */
