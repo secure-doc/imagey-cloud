@@ -16,6 +16,7 @@ import {
   registerUser,
   sendMessage,
   uploadFileHere,
+  uploadImage,
   uploadImageHere,
 } from "./support/users";
 
@@ -171,6 +172,46 @@ test("E8: bob and carol keep the group of alice, and bob keeps his contribution 
   await bob.page.getByRole("button", { name: "back-button" }).click();
   await bob.page.getByAltText("From Urlaub").click({ force: true });
   await expectImageLoaded(bob.page.getByAltText(contribution));
+});
+
+test("E8: bob keeps an image alice shared in the chat", async ({ browser }) => {
+  const image = "beach-4524911_480.jpg";
+  const { alice, bob } = await connectedPair(browser);
+  await uploadImage(alice.page, image);
+  await alice.page.getByRole("link", { name: "Chats" }).first().click();
+  await openChat(alice.page, bob.name);
+  await alice.page.getByRole("button", { name: "attach_file" }).click();
+  await alice.page.locator("dialog").getByAltText(image).click();
+  await expect(alice.page.locator(".shared-document img")).toBeVisible();
+  await deleteAccount(alice.page, alice.email);
+
+  // bob copies the image into his own files while the account of alice is still there
+  await openChats(bob.page);
+  await openChat(bob.page, alice.name);
+  await expectImageLoaded(bob.page.locator(".shared-document img"));
+  await bob.page.getByRole("button", { name: "Copy to my files" }).click();
+  await expect(bob.page.getByRole("button", { name: "Copied" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await bob.page.waitForTimeout(DELETION_PURGE_MS);
+
+  await login(bob.page, bob.email);
+  await bob.page.getByRole("link", { name: "Images" }).click();
+  await expectImageLoaded(bob.page.getByAltText(image));
+});
+
+test("E8: the email of a purged account can register again", async ({
+  browser,
+}) => {
+  const alice = await registerUser(browser, "alice");
+  await deleteAccount(alice.page, alice.email);
+  await alice.page.waitForTimeout(DELETION_PURGE_MS);
+
+  // the old account is gone: the same address registers a new, empty one
+  const again = await registerUser(browser, "alice", "a", alice.email);
+  await expect(again.page.getByRole("link", { name: "Images" })).toBeVisible();
+  await again.page.getByRole("link", { name: "Images" }).click();
+  await expect(again.page.locator("img[alt]")).toHaveCount(0);
 });
 
 async function createGroup(

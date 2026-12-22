@@ -50,4 +50,6 @@ export const contractExcluded = [
   // ... and copying a shared folder of the leaving account, with the contributions of the user
   /src[\\/]folder[\\/]SharedFolderCopyService\.ts$/,
   /src[\\/]pages[\\/]SharedWithMe\.tsx$/,
+  // ... and a single document shared in a chat
+  /src[\\/]chat[\\/]KeepSharedDocument\.tsx$/,
 ];
