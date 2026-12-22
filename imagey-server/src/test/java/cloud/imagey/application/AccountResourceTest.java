@@ -125,6 +125,22 @@ public class AccountResourceTest {
     }
 
     @Test
+    @DisplayName("A device that any session can register, but no other device has activated, cannot schedule the deletion")
+    void pendingDeviceIsForbidden() throws IOException {
+        DeviceId pending = new DeviceId("5b0f4a53-6f0c-4d0e-9d0c-0c6f3f0f7a11");
+        Cookie stolen = cookie(mary, Optional.empty(), Optional.empty());
+        String publicKey = java.nio.file.Files.readString(new File(TEST_DATA_DIRECTORY,
+            mary.id().id() + "/devices/" + DEVICE.id() + "/public-keys/0.json").toPath());
+        Response registered = builder(mary, "devices/" + pending.id() + "/public-keys", stolen).post(json(publicKey));
+        assertThat(registered.getStatus()).isEqualTo(200);
+        // The session a freshly answered challenge of the new device leads to.
+        Cookie bound = cookie(mary, Optional.of(pending), Optional.of(Instant.now()));
+
+        assertThat(requestDeletion(bound, UserFactory.MARY_EMAIL.address()).getStatus()).isEqualTo(403);
+        assertThat(accountService.state(mary)).isEqualTo(AccountState.ACTIVE);
+    }
+
+    @Test
     @DisplayName("A challenge older than five minutes (or none) has to be answered again")
     void staleChallengeNeedsReauthentication() {
         Response stale = requestDeletion(marysSession(Instant.now().minus(Duration.ofMinutes(6))),

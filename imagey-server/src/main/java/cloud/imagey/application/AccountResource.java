@@ -33,7 +33,6 @@ import jakarta.json.JsonObjectBuilder;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
-import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -46,6 +45,7 @@ import cloud.imagey.application.authentication.SessionDevice;
 import cloud.imagey.domain.mail.Email;
 import cloud.imagey.domain.user.AccountService;
 import cloud.imagey.domain.user.AccountState;
+import cloud.imagey.domain.user.DeviceService;
 import cloud.imagey.domain.user.User;
 
 /** Deleting an account with a grace period (ADR 0024). */
@@ -59,6 +59,8 @@ public class AccountResource {
     @Inject
     private AccountService accountService;
     @Inject
+    private DeviceService deviceService;
+    @Inject
     private HttpServletRequest request;
     @Inject
     private Clock clock;
@@ -69,10 +71,9 @@ public class AccountResource {
     @Consumes(APPLICATION_JSON)
     @Produces(APPLICATION_JSON)
     public Response requestDeletion(@PathParam("userId") User user, DeletionRequest deletion) {
-        // A cookie alone is not enough (ADR 0024): the session has to be bound to a device ...
-        if (SessionDevice.of(request).isEmpty()) {
-            throw new ForbiddenException("The session is not bound to a device");
-        }
+        // A cookie alone is not enough (ADR 0024): the session has to be bound to an activated device - any
+        // session can register a new device and answer its challenge ...
+        deviceService.requireActivatedDevice(user, SessionDevice.of(request));
         // ... whose challenge was answered a moment ago, which only a device that is unlocked can do.
         boolean fresh = SessionAuthTime.of(request)
             .filter(authTime -> Duration.between(authTime, clock.instant()).compareTo(MAX_AUTH_AGE) <= 0)
