@@ -87,7 +87,7 @@ er als Gast auf anderen Servern geschrieben hat.
 ### 5.1 Löschauftrag und Abbruch
 
 - `POST /users/{userId}/deletion`
-  - verlangt eine an das Gerät gebundene Session (Claim `device`, ADR 0018),
+  - verlangt eine an ein **aktiviertes** Gerät gebundene Session (Claim `device`, ADR 0018),
     deren Challenge **höchstens 5 Minuten** alt ist. Dazu setzt
     `ChallengeResource.verifyChallenge` einen neuen Claim `authTime`, und
     `AuthenticationTokenRefreshFilter` übernimmt ihn unverändert. Ist er zu

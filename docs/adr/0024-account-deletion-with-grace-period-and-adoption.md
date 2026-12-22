@@ -23,9 +23,10 @@ the password (it only sees the device key challenge, ADR 0018).
    is purged after 30 days (`account.deletion.grace-period`, default `P30D`).
    Login stays possible and the owner can cancel explicitly with
    `DELETE /users/{userId}/deletion`. Logging in alone does not cancel.
-2. **Confirmation.** `POST /users/{userId}/deletion` needs a device-bound
-   session whose challenge is at most 5 minutes old (new claim `authTime`,
-   `401 WWW-Authenticate: reauthenticate` otherwise). The client unlocks the
+2. **Confirmation.** `POST /users/{userId}/deletion` needs a session
+   bound to an **activated** device (`403` otherwise; any session can register
+   a new device and answer its challenge) whose challenge is at most 5 minutes
+   old (new claim `authTime`, `401 WWW-Authenticate: reauthenticate` otherwise). The client unlocks the
    device key with the password locally before answering a fresh challenge.
    An info mail to the address in the request body is the only
    notification, because the server keeps only the HMAC (ADR 0007).

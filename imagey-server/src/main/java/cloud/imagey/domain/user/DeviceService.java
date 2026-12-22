@@ -99,6 +99,13 @@ public class DeviceService {
         LOG.debug("Deleted push subscription of device {}", deviceId.id());
     }
 
+    /** For what concerns the whole account: a device that only registered itself has proven nothing. */
+    public void requireActivatedDevice(User user, Optional<DeviceId> sessionDevice) {
+        if (!isActivated(user, sessionDevice)) {
+            throw new ResourceForbiddenException("Request refused: session is not bound to an activated device");
+        }
+    }
+
     private void requireRegistered(User user, DeviceId deviceId) {
         if (!deviceRepository.isRegistered(user, deviceId)) {
             throw new ResourceNotFoundException("Write refused: unknown device");
