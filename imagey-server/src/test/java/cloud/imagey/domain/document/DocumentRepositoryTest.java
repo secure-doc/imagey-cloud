@@ -46,6 +46,15 @@ import cloud.imagey.infrastructure.common.KeyFileCrypto;
 @MonoMeecrowaveConfig
 public class DocumentRepositoryTest {
 
+    private static final String MEMBER_ID = "00000002-0000-4000-8000-000000000002";
+    private static final String STRANGER_ID = "00000003-0000-4000-8000-000000000003";
+    private static final String FRIEND_ID = "00000008-0000-4000-8000-000000000008";
+    private static final String BOB_ID = "00000009-0000-4000-8000-000000000009";
+    private static final String CAROL_ID = "00000010-0000-4000-8000-000000000010";
+    private static final String DAVE_ID = "00000011-0000-4000-8000-000000000011";
+    private static final String YVONNE_ID = "00000012-0000-4000-8000-000000000012";
+    private static final String MALLORY_ID = "00000013-0000-4000-8000-000000000013";
+
     @Inject
     @ConfigProperty(name = "root.path")
     private String rootPath;
@@ -199,14 +208,14 @@ public class DocumentRepositoryTest {
     @Test
     @DisplayName("findDocumentKey when key does not exist returns empty")
     void findDocumentKeyNonExistent() {
-        Optional<WrappedKey> key = documentRepository.findDocumentKey(user, documentId, new Kid("friend@example.com"));
+        Optional<WrappedKey> key = documentRepository.findDocumentKey(user, documentId, new Kid(FRIEND_ID));
         assertThat(key).isEmpty();
     }
 
     @Test
     @DisplayName("create writes a key file under a hashed name, without a plaintext issuer or kid")
     void createHidesIssuerAndKid() {
-        Kid friend = new Kid("friend@example.com");
+        Kid friend = new Kid(FRIEND_ID);
         documentRepository.create(user, documentId, sharedKey(user, friend.id(), "d3JhcHBlZA=="));
 
         File keysDir = new File(new File(new File(new File(rootPath, user.id().id()), "documents"),
@@ -214,13 +223,13 @@ public class DocumentRepositoryTest {
         assertThat(keysDir.list()).hasSize(1);
         String contents = readFile(keysDir.listFiles()[0]);
         assertThat(contents).contains("\"salt\"").contains("\"witness\"").contains("d3JhcHBlZA==");
-        assertThat(contents).doesNotContain("friend@example.com").doesNotContain("\"issuer\"").doesNotContain("\"kid\"");
+        assertThat(contents).doesNotContain(FRIEND_ID).doesNotContain("\"issuer\"").doesNotContain("\"kid\"");
     }
 
     @Test
     @DisplayName("create re-uses an occupied key slot only for an identical sharedKey, otherwise 409")
     void createIsWriteOnce() {
-        Kid friend = new Kid("friend@example.com");
+        Kid friend = new Kid(FRIEND_ID);
         documentRepository.create(user, documentId, sharedKey(user, friend.id(), "d3JhcHBlZA=="));
 
         // identical sharedKey -> no-op (salt / witness differ on every write, so only sharedKey is compared)
@@ -235,7 +244,7 @@ public class DocumentRepositoryTest {
     @DisplayName("findDocumentKey returns just the wrapped key ciphertext for the (documentId, kid) pair")
     void findDocumentKeyRoundTrips() {
         User folderUser = new User(new UserId("folder123"));
-        User issuer = new User(new UserId("friend@example.com"));
+        User issuer = new User(new UserId(FRIEND_ID));
         Kid lookupKid = new Kid("some-folder-id");
 
         documentRepository.create(folderUser, documentId, sharedKey(issuer, lookupKid.id(), "d3JhcHBlZA=="));
@@ -250,19 +259,19 @@ public class DocumentRepositoryTest {
     @Test
     @DisplayName("hasDirectGrant is true only for the self-referential (caller, caller) witness")
     void hasDirectGrant() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         documentRepository.persist(user, documentId, new EncryptedContent("meta".getBytes()));
         documentRepository.create(user, documentId, sharedKey(member, member.id().id(), "d3JhcHBlZA=="));
 
         assertThat(documentRepository.hasDirectGrant(user, documentId, member)).isTrue();
-        assertThat(documentRepository.hasDirectGrant(user, documentId, new User(new UserId("stranger@example.com"))))
+        assertThat(documentRepository.hasDirectGrant(user, documentId, new User(new UserId(STRANGER_ID))))
             .isFalse();
     }
 
     @Test
     @DisplayName("verifyAccess allows the direct-grant holder with no Access-Path")
     void verifyAccessDirectGrant() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         documentRepository.persist(user, documentId, new EncryptedContent("meta".getBytes()));
         documentRepository.create(user, documentId, sharedKey(member, member.id().id(), "d3JhcHBlZA=="));
 
@@ -273,7 +282,7 @@ public class DocumentRepositoryTest {
     @Test
     @DisplayName("verifyAccess follows a one-hop Access-Path from a nested document to a shared folder")
     void verifyAccessOneHop() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         DocumentId folder = new DocumentId("folder-" + UUID.randomUUID());
 
         documentRepository.persist(user, folder, new EncryptedContent("folder".getBytes()));
@@ -294,8 +303,8 @@ public class DocumentRepositoryTest {
     @Test
     @DisplayName("verifyAccess follows a hop into the folder owner's tree (contribution to a shared folder)")
     void verifyAccessCrossesTrees() {
-        User folderOwner = new User(new UserId("bob@example.com"));
-        User member = new User(new UserId("carol@example.com"));
+        User folderOwner = new User(new UserId(BOB_ID));
+        User member = new User(new UserId(CAROL_ID));
         DocumentId folder = new DocumentId("shared-folder-" + UUID.randomUUID());
 
         documentRepository.persist(folderOwner, folder, new EncryptedContent("folder".getBytes()));
@@ -310,14 +319,14 @@ public class DocumentRepositoryTest {
 
         assertThat(documentRepository.verifyAccess(user, documentId, member, path)).isTrue();
         assertThat(documentRepository.verifyAccess(user, documentId, folderOwner, path)).isTrue();
-        assertThat(documentRepository.verifyAccess(user, documentId, new User(new UserId("dave@example.com")), path))
+        assertThat(documentRepository.verifyAccess(user, documentId, new User(new UserId(DAVE_ID)), path))
             .isFalse();
     }
 
     @Test
     @DisplayName("verifyAccess rejects a chain whose wrappedBy link does not match the next hop")
     void verifyAccessWrongLink() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         DocumentId folder = new DocumentId("folder-" + UUID.randomUUID());
         DocumentId other = new DocumentId("other-" + UUID.randomUUID());
 
@@ -336,7 +345,7 @@ public class DocumentRepositoryTest {
     @Test
     @DisplayName("verifyAccess rejects a forged chain whose first hop is not the requested document")
     void verifyAccessForgedFirstHop() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         DocumentId folder = new DocumentId("folder-" + UUID.randomUUID());
         documentRepository.persist(user, folder, new EncryptedContent("folder".getBytes()));
         documentRepository.create(user, folder, sharedKey(member, member.id().id(), "Zm9sZGVy"));
@@ -349,7 +358,7 @@ public class DocumentRepositoryTest {
     @Test
     @DisplayName("verifyAccess rejects an empty chain and a first hop naming the wrong owner")
     void verifyAccessEmptyChainAndWrongOwner() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         DocumentId folder = new DocumentId("folder-" + UUID.randomUUID());
         documentRepository.persist(user, folder, new EncryptedContent("folder".getBytes()));
         documentRepository.create(user, folder, sharedKey(member, member.id().id(), "Zm9sZGVy"));
@@ -368,7 +377,7 @@ public class DocumentRepositoryTest {
     @Test
     @DisplayName("verifyAccess denies a well-formed chain that never reaches a direct grant")
     void verifyAccessNoTerminus() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         DocumentId folder = new DocumentId("folder-" + UUID.randomUUID());
 
         documentRepository.persist(user, folder, new EncryptedContent("folder".getBytes()));
@@ -391,8 +400,8 @@ public class DocumentRepositoryTest {
         // Y's *own* settings document (docId == Y's own userId) - the same slot
         // every direct grant's witness is filed under. M must not be able to use
         // that self-planted witness as a chain terminus for O's document.
-        User yvonne = new User(new UserId("yvonne@example.com"));
-        User mallory = new User(new UserId("mallory@example.com"));
+        User yvonne = new User(new UserId(YVONNE_ID));
+        User mallory = new User(new UserId(MALLORY_ID));
         DocumentId yvonneSettings = new DocumentId(yvonne.id().id());
 
         documentRepository.persist(user, documentId, new EncryptedContent("doc".getBytes()));
@@ -416,14 +425,14 @@ public class DocumentRepositoryTest {
         documentRepository.persist(user, documentId, new EncryptedContent("doc".getBytes()));
         writeRawKeyFile(user, documentId, "garbage", "not json");
 
-        assertThat(documentRepository.verifyAccess(user, documentId, new User(new UserId("member@example.com")), null))
+        assertThat(documentRepository.verifyAccess(user, documentId, new User(new UserId(MEMBER_ID)), null))
             .isFalse();
     }
 
     @Test
     @DisplayName("create over an unreadable occupied slot is a 409 (cannot confirm the sharedKey matches)")
     void createOverUnreadableSlotConflicts() {
-        Kid friend = new Kid("friend@example.com");
+        Kid friend = new Kid(FRIEND_ID);
         File target = new File(new File(new File(new File(new File(rootPath, user.id().id()), "documents"),
             documentId.id()), "keys"), keyFileCrypto.fileName(documentId.id(), friend.id()));
         target.getParentFile().mkdirs();

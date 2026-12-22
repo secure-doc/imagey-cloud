@@ -18,6 +18,7 @@ package cloud.imagey.application;
 
 import static jakarta.ws.rs.client.ClientBuilder.newClient;
 import static jakarta.ws.rs.client.Entity.entity;
+import static jakarta.ws.rs.core.Response.Status.BAD_REQUEST;
 import static jakarta.ws.rs.core.Response.Status.FORBIDDEN;
 import static jakarta.ws.rs.core.Response.Status.OK;
 import static java.lang.Integer.MAX_VALUE;
@@ -113,6 +114,37 @@ public class UserResourceTest {
         assertThat(new File(device, "info.txt")).doesNotExist();
     }
 
+    @Test
+    @DisplayName("A device id must not lead into the data of another user")
+    public void registerDeviceForAnotherUserFails() {
+        String joe = UserFactory.JOE_ID.id();
+        String mary = UserFactory.MARY_ID.id();
+        // The path only resolves once the user has a device folder
+        register(joe, "AAAA");
+        String body = registrationBody(joe, "AAAA")
+            .replace("2d9e9f58-2f39-408a-b3d7-e66e6a431b45", "../../" + mary + "/devices/planted");
+
+        Response response = postRegistration(body);
+
+        assertThat(new File(rootPath, mary + "/devices/planted")).doesNotExist();
+        assertThat(response.getStatus()).isEqualTo(BAD_REQUEST.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("A document id must not lead into the data of another user")
+    public void registerDocumentForAnotherUserFails() {
+        String mary = UserFactory.MARY_ID.id();
+        File marysSettings = new File(rootPath, mary + "/documents/" + mary + "/metadata.enc");
+        String body = registrationBody(UserFactory.JOE_ID.id(), "AAAA")
+            .replace("22222222-2222-2222-2222-222222222222", "../../" + mary + "/documents/" + mary);
+
+        Response response = postRegistration(body);
+
+        assertThat(marysSettings)
+            .hasSameBinaryContentAs(new File(TEST_DATA_DIRECTORY, mary + "/documents/" + mary + "/metadata.enc"));
+        assertThat(response.getStatus()).isEqualTo(BAD_REQUEST.getStatusCode());
+    }
+
     private static void assertDocument(File userData, String documentId) {
         File document = new File(userData, "documents/" + documentId);
         assertThat(new File(document, "metadata.enc")).exists();
@@ -121,6 +153,10 @@ public class UserResourceTest {
     }
 
     private Response register(String userId, String deviceInfo) {
+        return postRegistration(registrationBody(userId, deviceInfo));
+    }
+
+    private Response postRegistration(String body) {
         Cookie joesToken = new Cookie.Builder("token")
             .value(tokenService.generateAuthenticationToken(UserFactory.joe(), MAX_VALUE).token())
             .build();
@@ -132,7 +168,7 @@ public class UserResourceTest {
             .request()
             .header("Origin", "https://secure-doc.store")
             .cookie(joesToken)
-            .post(entity(registrationBody(userId, deviceInfo), contentType));
+            .post(entity(body, contentType));
     }
 
     private static String registrationBody(String userId, String deviceInfo) {

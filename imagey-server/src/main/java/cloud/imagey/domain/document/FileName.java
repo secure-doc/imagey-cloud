@@ -16,5 +16,11 @@
  */
 package cloud.imagey.domain.document;
 
+import static cloud.imagey.infrastructure.common.StorageKeys.requireSegment;
+
 public record FileName(String name) {
+
+    public FileName {
+        requireSegment(name, "file name");
+    }
 }

@@ -17,9 +17,11 @@
 package cloud.imagey.infrastructure.jakartars;
 
 import java.lang.annotation.Annotation;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Type;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.validation.ValidationException;
 import jakarta.ws.rs.ext.ParamConverter;
 import jakarta.ws.rs.ext.ParamConverterProvider;
 import jakarta.ws.rs.ext.Provider;
@@ -43,6 +45,12 @@ public class RecordParamConverterProvider implements ParamConverterProvider {
             if (String.class.isAssignableFrom(recordType.getRecordComponents()[0].getType())) {
                 try {
                     return recordType.getConstructor(String.class).newInstance(value);
+                } catch (InvocationTargetException e) {
+                    // A record that rejects its value is the client's mistake (400), not ours (500)
+                    if (e.getCause() instanceof ValidationException invalid) {
+                        throw invalid;
+                    }
+                    throw new IllegalStateException(e);
                 } catch (ReflectiveOperationException e) {
                     throw new IllegalStateException(e);
                 }

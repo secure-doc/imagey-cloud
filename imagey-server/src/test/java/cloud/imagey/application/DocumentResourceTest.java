@@ -53,6 +53,8 @@ import cloud.imagey.junit.GreenMail;
 @MonoMeecrowaveConfig
 public class DocumentResourceTest {
 
+    private static final String OWNER_ID = "00000001-0000-4000-8000-000000000001";
+
     @ConfigurationInject
     private static Meecrowave.Builder config;
     @Inject
@@ -74,7 +76,7 @@ public class DocumentResourceTest {
         }
         data.mkdirs();
 
-        user = new User(new UserId("owner@example.com"));
+        user = new User(new UserId(OWNER_ID));
         userCookie = new Cookie.Builder("token").value(tokenService.generateAuthenticationToken(user, Integer.MAX_VALUE).token()).build();
     }
 

@@ -223,13 +223,20 @@ public class ContractTest {
                 updatableRequest.setUri(create("http://localhost:" + config.getHttpPort()
                     + "/invitations/" + invitationToken.token() + "?invited-by=d20cf443-4f96-418f-a957-c8cbef8677c3"));
             } else if ("PUT".equals(method) && path.contains("users/" + MARY + "/documents")) {
-                String marker = "users/" + MARY + "/documents";
-                String documentId = path.substring(path.indexOf(marker) + marker.length() + 1);
-                documentRepository.getETag(new User(new UserId(MARY)), new DocumentId(documentId))
-                    .ifPresent(etag -> updatableRequest.setHeader("If-Match", "\"" + etag + "\""));
+                setCurrentETag(updatableRequest, path);
             }
         }
         context.verifyInteraction();
+    }
+
+    private void setCurrentETag(ClassicHttpRequest request, String path) {
+        String marker = "users/" + MARY + "/documents";
+        String documentId = path.substring(path.indexOf(marker) + marker.length() + 1);
+        // Not for what lies below a document, e.g. {documentId}/contributions/{grantee}
+        if (!documentId.contains("/")) {
+            documentRepository.getETag(new User(new UserId(MARY)), new DocumentId(documentId))
+                .ifPresent(etag -> request.setHeader("If-Match", "\"" + etag + "\""));
+        }
     }
 
     // Files a wrapped key the way DocumentRepository.create does (hashed, edge-unique file name +

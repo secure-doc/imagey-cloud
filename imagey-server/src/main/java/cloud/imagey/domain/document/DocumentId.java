@@ -16,6 +16,8 @@
  */
 package cloud.imagey.domain.document;
 
+import static cloud.imagey.infrastructure.common.StorageKeys.requireId;
+
 import jakarta.json.bind.annotation.JsonbTypeAdapter;
 
 import cloud.imagey.domain.document.DocumentId.Adapter;
@@ -23,6 +25,10 @@ import cloud.imagey.infrastructure.record.AbstractSimpleRecordAdapter;
 
 @JsonbTypeAdapter(Adapter.class)
 public record DocumentId(String id) {
+
+    public DocumentId {
+        requireId(id, "document id");
+    }
 
     public static class Adapter extends AbstractSimpleRecordAdapter<DocumentId, String> {
     }
