@@ -3223,6 +3223,123 @@ test("Chat.tsx says the account was deleted when the chat of a purged account is
   });
 });
 
+// Mary's "chats" document lists the group "Team" of alice, whose account is leaving: the group is gone
+// from her tree (410, ADR 0024). `newOwner` is who the list names once the page has noticed that.
+async function openGroupGoneFromAlicesTree(page: Page, newOwner?: string) {
+  const alice = "10ad1cce-816b-4e12-b94d-7ef824c0d162";
+  const groupId = "group-of-alice";
+  const chatsId = TestData.mary.settings!.chats;
+  const chatsDocumentKey = await generateAesGcmKeyJwk();
+  const groupKey = await generateAesGcmKeyJwk();
+  const chatsContent = async (owner: string) =>
+    Buffer.from(
+      await aesGcmEncrypt(
+        chatsDocumentKey,
+        new TextEncoder().encode(
+          JSON.stringify({
+            name: "Chats",
+            type: "chatList",
+            contacts: [{ userId: LAURA_ID, chatId: "chat-laura", owner: MARY }],
+            groups: [
+              { groupId, owner, name: "Team", groupKey },
+              { groupId: "other", owner: LAURA_ID, name: "Other", groupKey },
+            ],
+          }),
+        ),
+      ),
+    );
+  const before = await chatsContent(alice);
+  const after = await chatsContent(newOwner ?? alice);
+  const groupContent = await aesGcmEncrypt(
+    groupKey,
+    new TextEncoder().encode(
+      JSON.stringify({
+        name: "Team",
+        type: "group",
+        members: [LAURA_ID, MARY],
+        publicProfiles: {},
+      }),
+    ),
+  );
+  const wrappedChatsKey = await encryptKeyEnvelope(
+    chatsDocumentKey,
+    TestData.mary.settingsKey!,
+  );
+  const message = Buffer.from(
+    await aesGcmEncrypt(groupKey, new TextEncoder().encode("Still here")),
+  ).toString("base64");
+  let noticed = false;
+
+  await loginMary(page, async (p) => {
+    await p.route(`**/users/${MARY}/contact-requests`, (route) =>
+      route.fulfill({ status: 200, json: [] }),
+    );
+    await p.route(`**/users/${MARY}/documents/${chatsId}`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/octet-stream",
+        body: noticed ? after : before,
+      }),
+    );
+    await p.route(
+      `**/users/${MARY}/documents/${chatsId}/keys/${MARY}`,
+      (route) =>
+        route.fulfill({ status: 200, json: { sharedKey: wrappedChatsKey } }),
+    );
+    await p.route(`**/users/${LAURA_ID}/documents/${groupId}`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/octet-stream",
+        body: Buffer.from(groupContent),
+      }),
+    );
+    await p.route(
+      new RegExp(`/users/${LAURA_ID}/documents/${groupId}/messages`),
+      (route) =>
+        route.fulfill({
+          status: 200,
+          json: route.request().url().includes("sinceId")
+            ? []
+            : [
+                {
+                  id: messageId(1),
+                  timestamp: messageTimestamp(1),
+                  sender: LAURA_ID,
+                  content: message,
+                },
+              ],
+        }),
+    );
+    await p.route(`**/users/${alice}/**`, (route) => {
+      noticed ||= route.request().url().endsWith(`/documents/${groupId}`);
+      return route.fulfill({ status: 410 });
+    });
+  });
+
+  await page.goto(`/chats/groups/${groupId}`);
+  await inputMarysPassword(page);
+}
+
+test("GroupChat follows a group that another member adopted while the page held the old owner", async ({
+  page,
+}) => {
+  await openGroupGoneFromAlicesTree(page, LAURA_ID);
+
+  await expect(page.getByText("Still here")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Error loading this group")).not.toBeVisible();
+});
+
+test("GroupChat shows an error when nobody adopted the group that is gone", async ({
+  page,
+}) => {
+  await openGroupGoneFromAlicesTree(page);
+
+  // the page first looks for a few seconds whether somebody adopted the group
+  await expect(page.getByText("Error loading this group")).toBeVisible({
+    timeout: 20_000,
+  });
+});
+
 test("the chats list still renders when fetching contact requests fails", async ({
   page,
 }) => {

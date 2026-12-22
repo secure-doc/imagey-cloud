@@ -36,6 +36,7 @@ import org.apache.meecrowave.Meecrowave;
 import org.apache.meecrowave.junit5.MonoMeecrowaveConfig;
 import org.apache.meecrowave.testing.ConfigurationInject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -91,6 +92,12 @@ public class AdoptionTest {
     private final User mary = UserFactory.mary();
     private final User laura = UserFactory.laura();
     private final User bill = new User(UserFactory.BILL_ID);
+
+    // The next test class shares this server: it must not find an account that is still remembered as locked.
+    @AfterEach
+    void forgetLockedAccounts() {
+        accountService.clearCache();
+    }
 
     @BeforeEach
     void initializeState() throws IOException {
