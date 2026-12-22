@@ -26,6 +26,7 @@ import { useSendContactRequest } from "../hooks/useSendContactRequest";
 import { useSettingsKey } from "../contexts/SettingsContext";
 import { notificationKeyringService } from "../notification/NotificationKeyringService";
 import NotificationBanner from "../notification/NotificationBanner";
+import AccountDeletionBanner from "../contact/AccountDeletionBanner";
 import { useLastActivity } from "../chat/messageHooks";
 import { ChatBell } from "../notification/ChatBell";
 import { formatChatListDate } from "../chat/messageTime";
@@ -313,6 +314,7 @@ export function ChatsList({
       }
     >
       <NotificationBanner />
+      <AccountDeletionBanner contacts={chatsDocument?.contacts ?? []} />
       {chatsLoadFailed && (
         <div className="padding">
           {i18n.t("Could not load your chats. Retrying...")}

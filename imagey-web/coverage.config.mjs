@@ -42,4 +42,12 @@ export const contractExcluded = [
   /src[\\/]hooks[\\/]useContactProfile\.ts$/,
   // E6 (group with several members)
   /src[\\/]hooks[\\/]useGroupMemberProfiles\.ts$/,
+  // D7 (alice deletes her account, bob and carol take over what they share with her): adopting
+  // the chats and groups of another user, and the notice that starts it
+  /src[\\/]contact[\\/]AdoptionService\.ts$/,
+  /src[\\/]contact[\\/]AccountDeletionWatcher\.tsx$/,
+  /src[\\/]contact[\\/]AccountDeletionBanner\.tsx$/,
+  // ... and copying a shared folder of the leaving account, with the contributions of the user
+  /src[\\/]folder[\\/]SharedFolderCopyService\.ts$/,
+  /src[\\/]pages[\\/]SharedWithMe\.tsx$/,
 ];

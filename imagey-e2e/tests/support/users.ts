@@ -411,3 +411,22 @@ export async function activateDevice(active: Device): Promise<void> {
   await page.getByRole("button", { name: "Confirm" }).click();
   await expect(waiting).toHaveCount(0);
 }
+
+// The grace period of server A in the E2E stack (docker-compose.yml, account.deletion.grace-period)
+// and a little more for the sweep that follows.
+export const DELETION_GRACE_MS = 45_000;
+export const DELETION_PURGE_MS = DELETION_GRACE_MS + 8_000;
+
+// Schedules the deletion of the signed-in user's account (ADR 0024) through Settings and leaves
+// the page on the confirmation.
+export async function deleteAccount(page: Page, email: string): Promise<void> {
+  await page.getByRole("link", { name: "Settings" }).first().click();
+  await page.getByText("Delete account", { exact: true }).first().click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page
+    .getByRole("checkbox", { name: "I understand" })
+    .check({ force: true });
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page.getByText(/Your account will be deleted on/)).toBeVisible();
+}

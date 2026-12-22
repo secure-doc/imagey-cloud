@@ -1136,6 +1136,7 @@ export async function prepareMarysSettingsDocument() {
 export async function prepareMarysLogin(
   page: Page,
   storeEmail: boolean = true,
+  accountLocked: boolean = false,
 ) {
   provider
     .addInteraction()
@@ -1184,7 +1185,19 @@ export async function prepareMarysLogin(
         key: TestData.mary.devices[0].encryptedPrivateMainKey,
       }),
     );
-  await prepareMarysSettingsDocument();
+  if (accountLocked) {
+    // ADR 0024: every request but the status ones is answered with 423.
+    provider
+      .addInteraction()
+      .given("marys account is scheduled for deletion")
+      .uponReceiving("a request of mary to get settings document while locked")
+      .withRequest("GET", `/users/${MARY_ID}/documents/${MARY_ID}`, (r) =>
+        r.headers({ Accept: "application/octet-stream" }),
+      )
+      .willRespondWith(423);
+  } else {
+    await prepareMarysSettingsDocument();
+  }
 
   await setupMarysDevice(page, storeEmail);
 }

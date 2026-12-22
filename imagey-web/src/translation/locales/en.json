@@ -176,6 +176,25 @@
     "You can no longer add anything to this folder.": "You can no longer add anything to this folder.",
     "You have been invited to {{app}}": "You have been invited to {{app}}",
     "You have no contacts yet.": "You have no contacts yet.",
-    "You may add content.": "You may add content."
+    "You may add content.": "You may add content.",
+    "Delete account": "Delete account",
+    "Your account is locked at once and deleted after 30 days. Until then you can cancel the deletion by signing in.": "Your account is locked at once and deleted after 30 days. Until then you can cancel the deletion by signing in.",
+    "Chats and groups you started go to the people you chat with. Your messages stay with them.": "Chats and groups you started go to the people you chat with. Your messages stay with them.",
+    "Documents and folders you shared disappear after 30 days. Others can copy them until then.": "Documents and folders you shared disappear after 30 days. Others can copy them until then.",
+    "We send you a mail about the deletion.": "We send you a mail about the deletion.",
+    "I understand": "I understand",
+    "Failed to delete the account": "Failed to delete the account",
+    "Your account is being deleted": "Your account is being deleted",
+    "Your account will be deleted on {{date}}.": "Your account will be deleted on {{date}}.",
+    "Something went wrong.": "Something went wrong.",
+    "Sign out": "Sign out",
+    "Cancel deletion": "Cancel deletion",
+    "{{name}} deletes the account on {{date}}.": "{{name}} deletes the account on {{date}}.",
+    "From {{name}}": "From {{name}}",
+    "The owner deletes the account on {{date}}.": "The owner deletes the account on {{date}}.",
+    "Copied": "Copied",
+    "Copy to my files": "Copy to my files",
+    "Not available anymore": "Not available anymore",
+    "This account was deleted.": "This account was deleted."
   }
 }

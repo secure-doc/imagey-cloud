@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { followAdoption } from "../contact/AdoptionService";
+import { isGone } from "../document/isGone";
 import { useAuthentication } from "../contexts/AuthenticationContext";
 import {
   useActionIcons,
@@ -13,7 +15,7 @@ import { parseMessageContent } from "../chat/parseMessageContent";
 import { publicProfileService } from "../profile/publicProfileService";
 import { useLiveActivity, usePolling } from "../chat/messageHooks";
 import { ChatsList } from "./Chats";
-import { useChatsId } from "../contexts/SettingsContext";
+import { useChatsId, useSettingsKey } from "../contexts/SettingsContext";
 import { ContactEntry, GroupEntry } from "../document/DocumentMetadata";
 import { useGroupMemberProfiles } from "../hooks/useGroupMemberProfiles";
 import AddGroupMemberDialog from "../components/AddGroupMemberDialog";
@@ -33,6 +35,7 @@ export default function GroupChat({ groupId }: { groupId: string }) {
   const authentication = useAuthentication();
   const user = authentication.user;
   const chatsId = useChatsId();
+  const settingsKey = useSettingsKey();
 
   const [chatsDocumentInfo, setChatsDocumentInfo] = useState<{
     contacts: ContactEntry[];
@@ -164,15 +167,28 @@ export default function GroupChat({ groupId }: { groupId: string }) {
         }
       } catch (e) {
         console.error("Failed to load group", e);
-        if (!cancelled) {
-          setLoadError(true);
+        if (cancelled) {
+          return;
         }
+        if (isGone(e) && !isOwner) {
+          // Maybe somebody adopted the group meanwhile (ADR 0024): follow it before giving up.
+          followAdoption(
+            user,
+            chatsId,
+            settingsKey,
+            { groupId, owner: entry.owner },
+            (update) => !cancelled && setChatsDocumentInfo(update),
+            () => setLoadError(true),
+          );
+          return;
+        }
+        setLoadError(true);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [chatsDocumentInfo, groupId, user, chatsId]);
+  }, [chatsDocumentInfo, groupId, user, chatsId, settingsKey]);
 
   // Remembers this group's key/route in the notification keyring (ADR 0020) -
   // a no-op unless push is active on this device (see

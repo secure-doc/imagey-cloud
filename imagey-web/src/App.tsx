@@ -16,6 +16,10 @@ import AppBar from "./components/AppBar";
 import Settings from "./pages/Settings";
 import Profile from "./pages/ProfilePage";
 import Devices from "./pages/Devices";
+import DeleteAccount from "./pages/DeleteAccount";
+import AccountLocked from "./pages/AccountLocked";
+import AccountDeletionWatcher from "./contact/AccountDeletionWatcher";
+import { HttpError } from "./document/DocumentRepository";
 import Join from "./pages/Join";
 import FederationAccept from "./pages/FederationAccept";
 import PendingFederatedInvitationRedirect from "./federation/PendingFederatedInvitationRedirect";
@@ -119,6 +123,8 @@ function App() {
   const [keyPairs, setKeyPairs] = useState<JsonWebKeyPairs>();
   const [settings, setSettings] = useState<SettingsType | undefined>();
   const [settingsLoadFailed, setSettingsLoadFailed] = useState(false);
+  // 423 on the first request after sign-in: the account is scheduled for deletion.
+  const [accountLocked, setAccountLocked] = useState(false);
   const { t } = useTranslation();
   const [folders, setFolders] = useState<Record<string, FolderInfo>>({});
 
@@ -192,7 +198,13 @@ function App() {
   }, [user, keyPairs]);
 
   useEffect(() => {
-    if (user && keyPairs && !settings && !settingsLoadFailed) {
+    if (
+      user &&
+      keyPairs &&
+      !settings &&
+      !settingsLoadFailed &&
+      !accountLocked
+    ) {
       documentService
         .getSettings(
           user,
@@ -201,11 +213,15 @@ function App() {
         )
         .then((s) => setSettings(s))
         .catch((e) => {
+          if (e instanceof HttpError && e.status === 423) {
+            setAccountLocked(true);
+            return;
+          }
           console.error("Failed to load settings", e);
           setSettingsLoadFailed(true);
         });
     }
-  }, [user, keyPairs, settings, settingsLoadFailed]);
+  }, [user, keyPairs, settings, settingsLoadFailed, accountLocked]);
 
   // The landing page of an emailed invitation needs no session (ADR 0013 A11).
   if (window.location.pathname === "/join") {
@@ -221,6 +237,12 @@ function App() {
           setKeyPairs(keyPairs);
         }}
       />
+    );
+  }
+
+  if (accountLocked) {
+    return (
+      <AccountLocked user={user} onCancelled={() => setAccountLocked(false)} />
     );
   }
 
@@ -267,6 +289,7 @@ function App() {
             <ActionBarContextProvider>
               <BrowserRouter>
                 <PendingFederatedInvitationRedirect />
+                <AccountDeletionWatcher />
                 <AppBar />
                 <Navigation className="left max l" />
                 <Navigation className="left m" />
@@ -292,6 +315,10 @@ function App() {
                         element={user && <Profile id={settings.profile} />}
                       />
                       <Route path="devices" element={user && <Devices />} />
+                      <Route
+                        path="delete-account"
+                        element={user && <DeleteAccount />}
+                      />
                       <Route
                         path="notifications"
                         element={user && <NotificationSettings />}

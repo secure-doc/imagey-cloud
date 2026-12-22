@@ -1,0 +1,32 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ServerReadWrite",
+      "Effect": "Allow",
+      "Principal": { "AWS": ["arn:aws:iam:::user/<CONTRACT_NUMBER>:<SERVER_USER_UUID>"] },
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": ["arn:aws:s3:::<BUCKET>/*"]
+    },
+    {
+      "Sid": "ServerList",
+      "Effect": "Allow",
+      "Principal": { "AWS": ["arn:aws:iam:::user/<CONTRACT_NUMBER>:<SERVER_USER_UUID>"] },
+      "Action": ["s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::<BUCKET>"]
+    },
+    {
+      "Sid": "ServerCannotDestroyHistory",
+      "Effect": "Deny",
+      "Principal": { "AWS": ["arn:aws:iam:::user/<CONTRACT_NUMBER>:<SERVER_USER_UUID>"] },
+      "Action": [
+        "s3:DeleteObjectVersion",
+        "s3:PutLifecycleConfiguration",
+        "s3:PutBucketVersioning",
+        "s3:PutBucketPolicy",
+        "s3:BypassGovernanceRetention"
+      ],
+      "Resource": ["arn:aws:s3:::<BUCKET>", "arn:aws:s3:::<BUCKET>/*"]
+    }
+  ]
+}

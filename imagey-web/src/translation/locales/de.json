@@ -176,6 +176,25 @@
     "You can no longer add anything to this folder.": "Du kannst diesem Ordner nichts mehr hinzufügen.",
     "You have been invited to {{app}}": "Du wurdest zu {{app}} eingeladen",
     "You have no contacts yet.": "Du hast noch keine Kontakte.",
-    "You may add content.": "Du darfst Inhalte hinzufügen."
+    "You may add content.": "Du darfst Inhalte hinzufügen.",
+    "Delete account": "Konto löschen",
+    "Your account is locked at once and deleted after 30 days. Until then you can cancel the deletion by signing in.": "Dein Konto wird sofort gesperrt und nach 30 Tagen gelöscht. Bis dahin kannst du die Löschung abbrechen, indem du dich anmeldest.",
+    "Chats and groups you started go to the people you chat with. Your messages stay with them.": "Chats und Gruppen, die du angelegt hast, gehen an deine Gegenüber über. Deine Nachrichten bleiben dort erhalten.",
+    "Documents and folders you shared disappear after 30 days. Others can copy them until then.": "Dokumente und Ordner, die du geteilt hast, verschwinden nach 30 Tagen. Andere können sie bis dahin kopieren.",
+    "We send you a mail about the deletion.": "Wir schicken dir eine Mail zur Löschung.",
+    "I understand": "Ich habe verstanden",
+    "Failed to delete the account": "Das Konto konnte nicht gelöscht werden",
+    "Your account is being deleted": "Dein Konto wird gelöscht",
+    "Your account will be deleted on {{date}}.": "Dein Konto wird am {{date}} gelöscht.",
+    "Something went wrong.": "Etwas ist schiefgelaufen.",
+    "Sign out": "Abmelden",
+    "Cancel deletion": "Löschung abbrechen",
+    "{{name}} deletes the account on {{date}}.": "{{name}} löscht das Konto am {{date}}.",
+    "From {{name}}": "Aus {{name}}",
+    "The owner deletes the account on {{date}}.": "Die Besitzerin oder der Besitzer löscht das Konto am {{date}}.",
+    "Copied": "Kopiert",
+    "Copy to my files": "In meine Dateien kopieren",
+    "Not available anymore": "Nicht mehr verfügbar",
+    "This account was deleted.": "Dieses Konto wurde gelöscht."
   }
 }

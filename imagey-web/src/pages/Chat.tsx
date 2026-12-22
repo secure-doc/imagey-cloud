@@ -1,3 +1,5 @@
+import { followAdoption } from "../contact/AdoptionService";
+import { isGone } from "../document/isGone";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuthentication } from "../contexts/AuthenticationContext";
@@ -23,7 +25,7 @@ import { folderShareService } from "../folder/FolderShareService";
 import { useOpenSharedFolder } from "../hooks/useSharedFolders";
 import { useLiveActivity, usePolling } from "../chat/messageHooks";
 import { ChatsList } from "./Chats";
-import { useChatsId } from "../contexts/SettingsContext";
+import { useChatsId, useSettingsKey } from "../contexts/SettingsContext";
 import { useContactProfile } from "../hooks/useContactProfile";
 import { notificationKeyringService } from "../notification/NotificationKeyringService";
 import { ChatBell } from "../notification/ChatBell";
@@ -51,6 +53,7 @@ export default function Chat({ contactUserId }: { contactUserId: string }) {
   const settings = authentication.settings;
   const privateKey = authentication.keyPairs?.mainKeyPair.privateKey;
   const chatsId = useChatsId();
+  const settingsKey = useSettingsKey();
   const openSharedFolder = useOpenSharedFolder();
 
   const [sharedKey, setSharedKey] = useState<JsonWebKey>();
@@ -62,6 +65,8 @@ export default function Chat({ contactUserId }: { contactUserId: string }) {
   // the key is still loading.
   const [chatPending, setChatPending] = useState<boolean>();
   const [keyError, setKeyError] = useState(false);
+  // The other side deleted the account: the chat is read-only history that is gone with it.
+  const [accountGone, setAccountGone] = useState(false);
   const [chatsLoadFailed, setChatsLoadFailed] = useState(false);
   // Populated once the sidebar ChatsList has loaded the "chats" document -
   // reused here instead of loading that same document a second time (see
@@ -283,6 +288,7 @@ export default function Chat({ contactUserId }: { contactUserId: string }) {
     setChat(undefined);
     setChatPending(undefined);
     setKeyError(false);
+    setAccountGone(false);
     if (!contact) {
       console.error(`No chat found for contact ${contactUserId}`);
       setKeyError(true);
@@ -317,7 +323,19 @@ export default function Chat({ contactUserId }: { contactUserId: string }) {
       })
       .catch((e) => {
         console.error(e);
-        setKeyError(true);
+        if (isGone(e) && contact.owner !== user) {
+          // Maybe somebody adopted the chat meanwhile (ADR 0024): follow it before saying it is gone.
+          followAdoption(
+            user,
+            chatsId,
+            settingsKey,
+            { userId: contactUserId, owner: contact.owner },
+            setChatsDocumentInfo,
+            () => setAccountGone(true),
+          );
+        } else {
+          setKeyError(true);
+        }
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -328,6 +346,7 @@ export default function Chat({ contactUserId }: { contactUserId: string }) {
     contact?.owner,
     contact?.chatId,
     privateKey,
+    settingsKey,
   ]);
 
   // The document stays on our server, so the key entry is for the contact's id THERE (F8) -
@@ -546,6 +565,8 @@ export default function Chat({ contactUserId }: { contactUserId: string }) {
           <div className="padding">
             Could not load your chats right now. Retrying...
           </div>
+        ) : accountGone ? (
+          <div className="padding">{t("This account was deleted.")}</div>
         ) : keyError ? (
           <div className="padding">
             There was an error decrypting the messages. This may be because the

@@ -40,6 +40,15 @@ export function SettingsList({ className }: { className?: string }) {
             <h6 className="small">{t("Notifications")}</h6>
           </div>
         </li>
+        <li
+          className="ripple"
+          onClick={() => navigate("/settings/delete-account")}
+        >
+          <i>delete_forever</i>
+          <div className="max">
+            <h6 className="small">{t("Delete account")}</h6>
+          </div>
+        </li>
       </ul>
     </section>
   );

@@ -69,6 +69,26 @@ public class UserMappingService {
     }
 
     /**
+     * The key of the index entry of {@code email} if - and only if - it points to {@code user}
+     * (ADR 0024: the purge has to remove exactly this entry, and nothing else tells the server
+     * which one it is).
+     */
+    public Optional<String> findIndexKey(Email email, User user) {
+        String key = PREFIX + hashEmail(email);
+        return blobStore.get(key)
+            .filter(stored -> toUserId(stored.content()).equals(user.id()))
+            .map(stored -> key);
+    }
+
+    /** Removes an index entry by the key {@link #findIndexKey} returned. Idempotent. */
+    public void deleteIndexEntry(String indexKey) {
+        if (!indexKey.startsWith(PREFIX)) {
+            throw new IllegalArgumentException("Not an e-mail index key: " + indexKey);
+        }
+        blobStore.delete(indexKey);
+    }
+
+    /**
      * The {@link UserId} for {@code email}, creating and persisting a fresh random one if this is
      * the first time the address is seen. Idempotent: a second call with the same address - from
      * this instance or a concurrent one - returns the id minted by whichever call won the race.

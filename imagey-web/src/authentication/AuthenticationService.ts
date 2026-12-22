@@ -299,6 +299,31 @@ export const authenticationService = {
     await authenticationService.bindSession(userId, privateDeviceKey);
     return write();
   },
+  // Schedules the deletion of the account (ADR 0024). The server cannot check
+  // the password, so the client does: only the right password unlocks the
+  // device key, and only that key answers the fresh challenge the server
+  // demands (at most 5 minutes old). Does not rotate the recovery key.
+  deleteAccount: async (
+    userId: UserId,
+    email: Email,
+    password: Password,
+  ): Promise<{ deleteAfter: string }> => {
+    const deviceId = deviceRepository.loadDeviceId(userId);
+    if (!deviceId) {
+      return Promise.reject("deviceId not found");
+    }
+    const privateDeviceKey = await deviceService.unlockLocalDeviceKey(
+      deviceId,
+      password,
+    );
+    await authenticationService.answerChallenge(
+      userId,
+      deviceId,
+      privateDeviceKey,
+      "keep",
+    );
+    return authenticationRepository.requestAccountDeletion(userId, email);
+  },
   authenticateWithChallenge: async (
     userId: UserId,
     deviceId: DeviceId,

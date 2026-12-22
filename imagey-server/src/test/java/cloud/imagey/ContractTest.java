@@ -35,6 +35,7 @@ import static org.apache.commons.io.FileUtils.writeStringToFile;
 import java.io.File;
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -64,11 +65,14 @@ import cloud.imagey.domain.encryption.EncryptedContent;
 import cloud.imagey.domain.mail.Email;
 import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
+import cloud.imagey.domain.user.AccountDeletion;
+import cloud.imagey.domain.user.AccountService;
 import cloud.imagey.domain.user.DeviceId;
 import cloud.imagey.domain.user.RegistrationMode;
 import cloud.imagey.domain.user.RegistrationSettings;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserId;
+import cloud.imagey.domain.user.UserRepository;
 import cloud.imagey.infrastructure.common.KeyFileCrypto;
 import cloud.imagey.junit.GreenMail;
 
@@ -110,16 +114,24 @@ public class ContractTest {
     @Inject
     private RolesFilter rolesFilter;
     @Inject
+    private AccountService accountService;
+    @Inject
+    private UserRepository userRepository;
+    @Inject
     private RegistrationSettings registrationSettings;
 
     private TokenState tokenState = VALID_TOKEN;
     private User user;
     // The device the session cookie is bound to (ADR 0018); empty like a session from an emailed link.
     private Optional<DeviceId> sessionDevice = Optional.empty();
+    // When the session's device challenge was answered (ADR 0024); empty like a session from an emailed link.
+    private Optional<Instant> sessionAuthTime = Optional.empty();
 
     @BeforeEach
     void before(PactVerificationContext context) throws IOException {
         sessionDevice = Optional.empty();
+        sessionAuthTime = Optional.empty();
+        accountService.clearCache();
         // Interactions run against an open server unless a provider state says otherwise.
         registrationSettings.useMode(RegistrationMode.OPEN);
         // The data directory is reset below, but RolesFilter caches positive membership decisions:
@@ -387,6 +399,35 @@ public class ContractTest {
     @State("mary is signed in with her first device")
     void maryIsSignedInWithHerFirstDevice() {
         sessionDevice = Optional.of(new DeviceId("1fd4f9f5-4b06-4cf3-8e86-a2e609a8e30c"));
+        sessionAuthTime = Optional.of(Instant.now());
+    }
+
+    // ADR 0024: mary asked for the deletion of her account a moment ago.
+    @State("marys account is scheduled for deletion")
+    void marysAccountIsScheduledForDeletion() {
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        userRepository.scheduleDeletion(getMary(), new AccountDeletion(now, now.plusSeconds(30L * 24 * 3600),
+            "index/email-hash/gPmIq4kkX8sWC5LzAQEEbLnh56p5zon52dEVv30cL4k", false));
+        accountService.clearCache();
+    }
+
+    // ADR 0024: alice owns chat-mary, mary is a member of it, and alice has asked for the deletion of her account.
+    @State("alice is deleting her account and mary is a member of her chat")
+    void aliceIsDeletingHerAccount() throws IOException {
+        maryHasChatWithAlice();
+        aliceExists();
+        aliceHasChatWithMary();
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        userRepository.scheduleDeletion(UserFactory.alice(), new AccountDeletion(now, now.plusSeconds(30L * 24 * 3600),
+            "index/email-hash/alice", false));
+        accountService.clearCache();
+    }
+
+    @State("alice is deleting her account and laura adopted the chat")
+    void lauraAdoptedAlicesChat() throws IOException {
+        aliceIsDeletingHerAccount();
+        writeStringToFile(new File(getAlicesData(), "documents/chat-mary/moved-to.json"),
+            "{\"owner\":\"" + UserFactory.LAURA_ID.id() + "\"}", UTF_8);
     }
 
     @State("mary is signed in with her second device")
@@ -877,7 +918,7 @@ public class ContractTest {
         }
         Optional<User> extractedUser = extractUser(request);
         long validity = tokenState == VALID_TOKEN ? ONE_DAY : -1;
-        return extractedUser.map(u -> tokenService.generateAuthenticationToken(u, validity, false, sessionDevice));
+        return extractedUser.map(u -> tokenService.generateAuthenticationToken(u, validity, false, sessionDevice, sessionAuthTime));
     }
 
     private Optional<User> extractUser(HttpRequest request) {

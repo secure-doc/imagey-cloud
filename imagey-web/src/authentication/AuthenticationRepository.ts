@@ -33,6 +33,8 @@ export interface RegistrationContents {
   profile: ArrayBuffer;
 }
 
+export type AccountState = "ACTIVE" | "DELETION_SCHEDULED";
+
 export const authenticationRepository = {
   register: async (
     metadata: RegistrationMetadata,
@@ -226,6 +228,40 @@ export const authenticationRepository = {
     );
     await resolve(response);
   },
+  // Schedules the deletion of the account (ADR 0024). The e-mail address is
+  // only used for the info mail; the server stores nothing of it.
+  requestAccountDeletion: async (
+    userId: string,
+    email: string,
+  ): Promise<{ deleteAfter: string }> => {
+    const response = await fetch(`/users/${userId}/deletion`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ email }),
+      credentials: "same-origin",
+    });
+    return (await resolve(response)).json();
+  },
+  cancelAccountDeletion: async (userId: string): Promise<void> => {
+    const response = await fetch(`/users/${userId}/deletion`, {
+      method: "DELETE",
+      credentials: "same-origin",
+    });
+    await resolve(response);
+  },
+  loadAccountStatus: async (
+    userId: string,
+  ): Promise<{ state: AccountState; deleteAfter?: string }> => {
+    const response = await fetch(`/users/${userId}/status`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      credentials: "same-origin",
+    });
+    return (await resolve(response)).json();
+  },
   storeDeviceInfo: async (
     userId: string,
     deviceId: string,
@@ -289,7 +325,9 @@ async function resolve(response: Response): Promise<Response> {
           ? Promise.reject(ResponseError.NOT_FOUND)
           : response.status === 429
             ? Promise.reject(ResponseError.TOO_MANY_REQUESTS)
-            : response.status === 503
-              ? Promise.reject(ResponseError.SERVICE_UNAVAILABLE)
-              : Promise.reject(ResponseError.UNKNOWN);
+            : response.status === 423
+              ? Promise.reject(ResponseError.LOCKED)
+              : response.status === 503
+                ? Promise.reject(ResponseError.SERVICE_UNAVAILABLE)
+                : Promise.reject(ResponseError.UNKNOWN);
 }
