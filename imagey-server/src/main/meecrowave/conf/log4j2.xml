@@ -5,15 +5,23 @@
   </Properties>
   <Appenders>
     <Console name="Console" target="SYSTEM_OUT">
-      <PatternLayout pattern="[%d{HH:mm:ss.SSS}][%highlight{%-5level}][%15.15t][%30.30logger] %msg%n"/>
+      <PatternLayout pattern="[%d{HH:mm:ss.SSS}][%highlight{%-5level}][%-8X{requestId}][%15.15t][%30.30logger] %msg%n"/>
     </Console>
     <RollingFile name="DailyLogFile" fileName="logs/${name}.log"
                  filePattern="logs/${name}-%d{yyyy-MM-dd}-%i.log.gz">
-      <PatternLayout pattern="[%d{HH:mm:ss.SSS}][%-5level][%15.15t][%30.30logger] %msg%n"/>
+      <PatternLayout pattern="[%d{HH:mm:ss.SSS}][%-5level][%-8X{requestId}][%15.15t][%30.30logger] %msg%n"/>
       <Policies>
         <TimeBasedTriggeringPolicy />
         <SizeBasedTriggeringPolicy size="50 MB"/>
       </Policies>
+      <!-- Data protection: the logs contain pseudonymous ids, so they are deleted after 14 days.
+           Checked on every rollover, i.e. with the first log line of a day. -->
+      <DefaultRolloverStrategy>
+        <Delete basePath="logs" maxDepth="1">
+          <IfFileName glob="${name}-*.log.gz"/>
+          <IfLastModified age="P14D"/>
+        </Delete>
+      </DefaultRolloverStrategy>
     </RollingFile>
   </Appenders>
   <Loggers>
