@@ -17,6 +17,7 @@
 package cloud.imagey.domain.token;
 
 import java.text.ParseException;
+import java.time.Instant;
 import java.util.Optional;
 
 import com.nimbusds.jwt.JWTClaimsSet;
@@ -61,6 +62,15 @@ public record DecodedToken(JWTClaimsSet jwt) {
             return Boolean.TRUE.equals(jwt.getBooleanClaim(TokenService.TRUSTED_CLAIM));
         } catch (ParseException e) {
             return false;
+        }
+    }
+
+    /** When a device challenge was last answered for this session (ADR 0024), if ever. */
+    public Optional<Instant> authTime() {
+        try {
+            return Optional.ofNullable(jwt.getLongClaim(TokenService.AUTH_TIME_CLAIM)).map(Instant::ofEpochMilli);
+        } catch (ParseException e) {
+            return Optional.empty();
         }
     }
 

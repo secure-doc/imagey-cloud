@@ -18,6 +18,7 @@ package cloud.imagey.domain.document;
 
 import static java.util.Optional.empty;
 
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -27,6 +28,8 @@ import java.util.Optional;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.json.Json;
+import jakarta.json.JsonReader;
 import jakarta.json.bind.Jsonb;
 
 import org.apache.logging.log4j.LogManager;
@@ -39,14 +42,17 @@ import cloud.imagey.domain.encryption.EncryptedSharedKey;
 import cloud.imagey.domain.encryption.StoredKeyFile;
 import cloud.imagey.domain.token.Kid;
 import cloud.imagey.domain.user.User;
+import cloud.imagey.domain.user.UserId;
 import cloud.imagey.infrastructure.ResourceConflictException;
 import cloud.imagey.infrastructure.common.KeyFileCrypto;
 import cloud.imagey.infrastructure.common.Sha256;
+import cloud.imagey.infrastructure.storage.ListResult;
 
 @ApplicationScoped
 public class DocumentRepository extends AbstractUserFileRepository {
 
     private static final Logger LOG = LogManager.getLogger(DocumentRepository.class);
+    private static final String MOVED_TO = "moved-to.json";
     private static final String KEY_FILE_SUFFIX = ".json";
 
     @Inject
@@ -350,6 +356,38 @@ public class DocumentRepository extends AbstractUserFileRepository {
             LOG.warn("Ignoring an unreadable shared key file ({})", e.getClass().getSimpleName());
             return empty();
         }
+    }
+
+    /** Who the document was adopted by (ADR 0024), if it was moved out of {@code owner}'s tree. */
+    public Optional<User> findMovedTo(User owner, DocumentId documentId) {
+        return findString(join(documentFolder(owner, documentId), MOVED_TO)).map(json -> {
+            try (JsonReader reader = Json.createReader(new StringReader(json))) {
+                return new User(new UserId(reader.readObject().getString("owner")));
+            }
+        });
+    }
+
+    /**
+     * Moves everything of a document - metadata, keys, messages - from the tree of {@code from} to
+     * the tree of {@code to}, and leaves a {@code moved-to.json} marker behind (ADR 0024). Nothing is
+     * re-encrypted: the names of the key files do not depend on the owner or the path (ADR 0009).
+     * Copy first, delete last, so an interrupted move can simply be repeated.
+     */
+    public void move(User from, DocumentId documentId, User to) {
+        String source = documentFolder(from, documentId);
+        String target = documentFolder(to, documentId);
+        List<String> keys = keysBelow(source).stream().filter(key -> !key.equals(join(source, MOVED_TO))).toList();
+        keys.forEach(key -> put(target + key.substring(source.length()), find(key).orElseThrow()));
+        put(join(source, MOVED_TO),
+            Json.createObjectBuilder().add("owner", to.id().id()).build().toString());
+        keys.forEach(this::delete);
+    }
+
+    private List<String> keysBelow(String folder) {
+        ListResult result = list(folder);
+        List<String> keys = new ArrayList<>(result.keys());
+        result.commonPrefixes().forEach(prefix -> keys.addAll(keysBelow(prefix.substring(0, prefix.length() - 1))));
+        return keys;
     }
 
     private String keysFolder(User user, DocumentId documentId) {

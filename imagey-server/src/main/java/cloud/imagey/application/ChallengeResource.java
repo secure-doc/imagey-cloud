@@ -19,6 +19,7 @@ package cloud.imagey.application;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
 import static java.util.Optional.ofNullable;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.function.Predicate;
 
@@ -100,7 +101,8 @@ public class ChallengeResource {
             .orElse(isTrustedSignIn(trusted, rebinding));
         LOG.debug("Session issued for device {} (trusted: {}, rebind: {})", deviceId.id(), trustedSession, rebinding);
         return Response.ok()
-                .header("Set-Cookie", tokenService.authenticationCookie(user, trustedSession, Optional.of(deviceId)))
+                .header("Set-Cookie", tokenService.authenticationCookie(
+                    user, trustedSession, Optional.of(deviceId), Optional.of(Instant.now())))
                 .build();
     }
 

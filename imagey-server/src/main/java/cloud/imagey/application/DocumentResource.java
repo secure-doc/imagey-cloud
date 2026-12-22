@@ -19,6 +19,7 @@ package cloud.imagey.application;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_OCTET_STREAM;
 import static jakarta.ws.rs.core.MediaType.MULTIPART_FORM_DATA;
+import static jakarta.ws.rs.core.Response.Status.CONFLICT;
 import static jakarta.ws.rs.core.Response.created;
 import static jakarta.ws.rs.core.Response.noContent;
 import static jakarta.ws.rs.core.Response.ok;
@@ -34,6 +35,7 @@ import java.util.Optional;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.json.Json;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
@@ -59,6 +61,7 @@ import cloud.imagey.application.authentication.SessionGuest;
 import cloud.imagey.domain.document.AccessPath;
 import cloud.imagey.domain.document.DocumentAttachment;
 import cloud.imagey.domain.document.DocumentId;
+import cloud.imagey.domain.document.DocumentMovedException;
 import cloud.imagey.domain.document.DocumentRepository;
 import cloud.imagey.domain.document.DocumentService;
 import cloud.imagey.domain.document.DocumentUpload;
@@ -70,6 +73,7 @@ import cloud.imagey.domain.encryption.EncryptedContent;
 import cloud.imagey.domain.encryption.EncryptedSharedKey;
 import cloud.imagey.domain.token.Kid;
 import cloud.imagey.domain.user.User;
+import cloud.imagey.domain.user.UserId;
 import cloud.imagey.infrastructure.ResourceForbiddenException;
 
 /**
@@ -110,6 +114,28 @@ public class DocumentResource {
         EncryptedMetadata metadata = documentRepository.loadEncryptedMetadataWithETag(user, documentId)
             .orElseThrow(NotFoundException::new);
         return ok(metadata.content()).tag(new EntityTag(metadata.etag())).build();
+    }
+
+    /** Takes over a chat or group of a contact who is deleting the account (ADR 0024). */
+    @POST
+    @RolesAllowed("owner")
+    @Path("{documentId}/adoption")
+    @Consumes(APPLICATION_JSON)
+    @Produces(APPLICATION_JSON)
+    public Response adopt(
+        @PathParam("userId") User caller,
+        @PathParam("documentId") DocumentId documentId,
+        AdoptionRequest request) {
+
+        AccessPath accessPath = (AccessPath) httpRequest.getAttribute(AccessPath.class.getName());
+        try {
+            documentService.adopt(caller, documentId, new User(new UserId(request.from())), accessPath);
+            return ok().build();
+        } catch (DocumentMovedException e) {
+            return Response.status(CONFLICT)
+                .entity(Json.createObjectBuilder().add("owner", e.owner().id().id()).build().toString())
+                .build();
+        }
     }
 
     @PUT
@@ -280,5 +306,9 @@ public class DocumentResource {
         if (hasFolder ? !hasTarget : hasPartOfTarget) {
             throw new BadRequestException("A folder upload needs folderOwner, folderId and folder together.");
         }
+    }
+
+    /** The contact whose chat or group is taken over. */
+    public record AdoptionRequest(String from) {
     }
 }

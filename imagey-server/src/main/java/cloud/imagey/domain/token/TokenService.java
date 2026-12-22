@@ -19,6 +19,7 @@ package cloud.imagey.domain.token;
 import static java.lang.System.currentTimeMillis;
 import static java.util.Optional.empty;
 
+import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
@@ -70,6 +71,14 @@ public class TokenService {
      * was answered to obtain the session (ADR 0018). Missing on sessions from emailed links.
      */
     public static final String DEVICE_CLAIM = "device";
+
+    /**
+     * Claim name (number, epoch milliseconds) on an {@code AUTHENTICATION} token: when a device
+     * challenge was last answered for this session (ADR 0024). Operations that must not rest on a
+     * stolen session cookie alone, like scheduling the deletion of the account, demand a recent one.
+     * The refresh filter carries it over unchanged.
+     */
+    public static final String AUTH_TIME_CLAIM = "authTime";
 
     /**
      * Claim name (string) on a guest {@code AUTHENTICATION} token (ADR 0013 A4): the home domain
@@ -133,9 +142,21 @@ public class TokenService {
         boolean trusted,
         Optional<DeviceId> device) {
 
+        return generateAuthenticationToken(user, validityInMilliseconds, trusted, device, empty());
+    }
+
+    /** Like above, additionally carrying the time of the last answered challenge ({@link #AUTH_TIME_CLAIM}). */
+    public Token generateAuthenticationToken(
+        User user,
+        long validityInMilliseconds,
+        boolean trusted,
+        Optional<DeviceId> device,
+        Optional<Instant> authTime) {
+
         Map<String, Object> claims = new HashMap<>();
         claims.put(TRUSTED_CLAIM, trusted);
         device.ifPresent(d -> claims.put(DEVICE_CLAIM, d.id()));
+        authTime.ifPresent(t -> claims.put(AUTH_TIME_CLAIM, t.toEpochMilli()));
         return generate(user.id().id(), TokenType.AUTHENTICATION, validityInMilliseconds, claims);
     }
 
@@ -167,8 +188,15 @@ public class TokenService {
 
     /** Like {@link #authenticationCookie(User, boolean)}, for a session bound to {@code device}. */
     public String authenticationCookie(User user, boolean trusted, Optional<DeviceId> device) {
+        return authenticationCookie(user, trusted, device, empty());
+    }
+
+    /** Like above, for a session whose last answered challenge was at {@code authTime}. */
+    public String authenticationCookie(
+        User user, boolean trusted, Optional<DeviceId> device, Optional<Instant> authTime) {
+
         long validity = trusted ? ONE_MONTH : ONE_HOUR;
-        Token token = generateAuthenticationToken(user, validity, trusted, device);
+        Token token = generateAuthenticationToken(user, validity, trusted, device, authTime);
         String cookie = sessionAuthenticationCookie(token);
         if (trusted) {
             cookie += "; Max-Age=" + TRUSTED_COOKIE_MAX_AGE_SECONDS;

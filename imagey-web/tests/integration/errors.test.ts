@@ -3171,6 +3171,58 @@ test("Chat.tsx shows a decryption error for a contact that isn't in mary's chats
   ).toBeVisible();
 });
 
+test("Chat.tsx says the account was deleted when the chat of a purged account is gone", async ({
+  page,
+}) => {
+  const alice = "10ad1cce-816b-4e12-b94d-7ef824c0d162";
+  const chatsId = TestData.mary.settings!.chats;
+  const chatsDocumentKey = await generateAesGcmKeyJwk();
+  const chatsContent = await aesGcmEncrypt(
+    chatsDocumentKey,
+    new TextEncoder().encode(
+      JSON.stringify({
+        name: "Chats",
+        type: "chatList",
+        contacts: [{ userId: alice, chatId: "chat-gone", owner: alice }],
+      }),
+    ),
+  );
+  const wrappedChatsKey = await encryptKeyEnvelope(
+    chatsDocumentKey,
+    TestData.mary.settingsKey!,
+  );
+
+  await loginMary(page, async (p) => {
+    await p.route(`**/users/${MARY}/contact-requests`, (route) =>
+      route.fulfill({ status: 200, json: [] }),
+    );
+    await p.route(`**/users/${MARY}/documents/${chatsId}`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/octet-stream",
+        body: Buffer.from(chatsContent),
+      }),
+    );
+    await p.route(
+      `**/users/${MARY}/documents/${chatsId}/keys/${MARY}`,
+      (route) =>
+        route.fulfill({ status: 200, json: { sharedKey: wrappedChatsKey } }),
+    );
+    // alice's account is purged: nothing of her tree is there any more
+    await p.route(`**/users/${alice}/**`, (route) =>
+      route.fulfill({ status: 404 }),
+    );
+  });
+
+  await page.goto(`/chats/${alice}`);
+  await inputMarysPassword(page);
+
+  // the page first looks for a few seconds whether somebody adopted the chat
+  await expect(page.getByText("This account was deleted.")).toBeVisible({
+    timeout: 20_000,
+  });
+});
+
 test("the chats list still renders when fetching contact requests fails", async ({
   page,
 }) => {

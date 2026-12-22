@@ -122,4 +122,11 @@ public class UserMappingServiceTest {
 
         assertThat(mintedOnRegistration).isEqualTo(mintedOnInvite);
     }
+
+    @Test
+    @DisplayName("Only keys of the e-mail index can be removed through the account deletion")
+    void refusesForeignIndexKeys() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> userMappingService.deleteIndexEntry("mary/account.json"))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
 }

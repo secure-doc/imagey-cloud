@@ -65,6 +65,18 @@ public class ContactRepository extends AbstractUserFileRepository {
                 .toList();
     }
 
+    /** Everyone {@code user} has a contact exchange with, whatever its status. */
+    public List<User> findCounterparts(User user) {
+        String prefix = join(getUserPrefix(user), CONTACT_REQUESTS);
+        return list(prefix).keys().stream()
+            .filter(key -> key.endsWith(".json"))
+            .map(this::parseExchange)
+            .filter(exchange -> exchange != null)
+            .map(exchange -> exchange.inviter().equals(user) ? exchange.invitee() : exchange.inviter())
+            .distinct()
+            .toList();
+    }
+
     // A leftover directory, an old-format status file or a half-written entry must not turn the
     // whole listing into a 500 and block the contacts UI - skip and log the offending entry.
     private ContactExchange parseExchange(String key) {

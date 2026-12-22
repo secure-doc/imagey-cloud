@@ -6,6 +6,8 @@ import { registerServiceWorker } from "./serviceWorkerRegistration.ts";
 
 import { contactService } from "./contact/ContactService";
 import { groupService } from "./contact/GroupService";
+import { adoptionRepository } from "./contact/AdoptionRepository";
+import * as accountDeletionNotice from "./api/accountDeletionNotice";
 import { deviceService } from "./device/DeviceService";
 import { documentService } from "./document/DocumentService";
 import { folderShareService } from "./folder/FolderShareService";
@@ -36,6 +38,8 @@ declare global {
   interface Window {
     contactService: typeof contactService;
     groupService: typeof groupService;
+    adoptionRepository: typeof adoptionRepository;
+    accountDeletionNotice: typeof accountDeletionNotice;
     deviceService: typeof deviceService;
     documentService: typeof documentService;
     folderShareService: typeof folderShareService;
@@ -71,6 +75,8 @@ declare global {
 if (import.meta.env.DEV) {
   window.contactService = contactService;
   window.groupService = groupService;
+  window.adoptionRepository = adoptionRepository;
+  window.accountDeletionNotice = accountDeletionNotice;
   window.deviceService = deviceService;
   window.documentService = documentService;
   window.folderShareService = folderShareService;

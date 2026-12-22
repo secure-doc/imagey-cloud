@@ -1,3 +1,4 @@
+import { isGone } from "../document/isGone";
 import { useCallback, useEffect, useState } from "react";
 import { documentService, StoreResult } from "../document/DocumentService";
 import { servicesFor } from "../api/servicesFor";
@@ -29,6 +30,8 @@ export default function Folder({ id }: { id: string }) {
   const { t } = useTranslation();
   const [folder, setFolder] = useState<Document<FolderMetadata> | undefined>();
   const [loadError, setLoadError] = useState(false);
+  // The folder of a deleted account: not an error to retry.
+  const [gone, setGone] = useState(false);
 
   // When navigating to a different folder, `id` changes but `folder` still
   // holds the PREVIOUS folder's data for one render (the load effect below
@@ -256,7 +259,10 @@ export default function Folder({ id }: { id: string }) {
           }
           setFolder(document);
         })
-        .catch(() => setLoadError(true));
+        .catch((e) => {
+          setGone(isGone(e));
+          setLoadError(true);
+        });
       return;
     }
     if (!parentKey) {
@@ -295,7 +301,9 @@ export default function Folder({ id }: { id: string }) {
   if (loadError) {
     return (
       <main>
-        <div className="column scroll">{t("Could not load this folder.")}</div>
+        <div className="column scroll">
+          {gone ? t("Not available anymore") : t("Could not load this folder.")}
+        </div>
       </main>
     );
   }

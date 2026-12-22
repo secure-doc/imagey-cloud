@@ -22,7 +22,8 @@ package cloud.imagey.domain.push;
  * {@code PushNotificationService} rather than through JSON-B, so {@code recipient} can be set exactly
  * once, from the event itself, regardless of which payload type is involved.
  */
-public sealed interface PushPayload permits MessagePayload, ContactRequestPayload, ContactAcceptedPayload {
+public sealed interface PushPayload permits MessagePayload, ContactRequestPayload, ContactAcceptedPayload,
+    AccountDeletionPayload {
 
     /** The wire discriminator, e.g. {@code "message"} - see {@code PushNotificationService}. */
     String type();

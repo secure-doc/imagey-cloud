@@ -26,8 +26,10 @@ import java.security.Principal;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import jakarta.annotation.Priority;
@@ -38,6 +40,7 @@ import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.container.ContainerRequestFilter;
 import jakarta.ws.rs.core.Cookie;
 import jakarta.ws.rs.core.PathSegment;
+import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import jakarta.ws.rs.ext.Provider;
 
@@ -50,6 +53,7 @@ import cloud.imagey.domain.token.DecodedToken;
 import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
 import cloud.imagey.domain.token.TokenService.TokenType;
+import cloud.imagey.domain.user.AccountService;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserId;
 import cloud.imagey.infrastructure.common.BoundedLruCache;
@@ -62,6 +66,16 @@ public class RolesFilter implements ContainerRequestFilter {
     private static final int MEMBERSHIP_CACHE_SIZE = 10_000;
     // {owner}/documents/{chatId}/messages
     private static final int MESSAGES_SEGMENT_INDEX = 3;
+    private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
+    // Signing in needs the keys of the account; the rest is closed while it is locked (ADR 0024).
+    private static final Pattern OPEN_WHILE_LOCKED =
+        Pattern.compile("GET (status|public-keys/.*|devices(/.*)?)|DELETE deletion");
+    // The first segments of the routes that are not the tree of a user.
+    private static final Set<String> NO_USER_TREE = Set.of("verifications", "federation", "push");
+    private static final int LOCKED = 423;
+    private static final int GONE = 410;
+    // {owner}/documents/{documentId}
+    private static final int DOCUMENT_SEGMENTS = 3;
 
     // Positive member decisions per (owner, document, caller). Negatives are never cached - a
     // well-behaved client only asks for documents it can see, so denials are rare, and not caching
@@ -82,6 +96,8 @@ public class RolesFilter implements ContainerRequestFilter {
     private HttpServletRequest request;
     @Inject
     private FederationSettings federationSettings;
+    @Inject
+    private AccountService accountService;
 
     @Override
     public void filter(ContainerRequestContext requestContext) throws IOException {
@@ -93,7 +109,55 @@ public class RolesFilter implements ContainerRequestFilter {
         Optional<DecodedToken> decodedToken = authenticate(requestContext);
         SessionDevice.set(request, decodedToken.flatMap(DecodedToken::device));
         SessionGuest.set(request, decodedToken.flatMap(DecodedToken::guestDomain));
+        SessionAuthTime.set(request, decodedToken.flatMap(DecodedToken::authTime));
+        if (decodedToken.isPresent() && isLockedOut(requestContext, decodedToken.get())) {
+            requestContext.abortWith(Response.status(LOCKED).build());
+            return;
+        }
+        Optional<Response> moved = movedDocument(requestContext);
+        if (moved.isPresent()) {
+            requestContext.abortWith(moved.get());
+            return;
+        }
         setupPrincipal(requestContext, decodedToken);
+    }
+
+    // ADR 0024: a chat or group adopted from an account that is leaving is gone from its tree: 410 and where
+    // it went, for the clients that still look there. Only worth a look while the account is still locked.
+    private Optional<Response> movedDocument(ContainerRequestContext requestContext) {
+        List<String> segments = pathSegments(requestContext.getUriInfo());
+        boolean read = SAFE_METHODS.contains(requestContext.getMethod());
+        if (!read || segments.size() < DOCUMENT_SEGMENTS || !"documents".equals(segments.get(1))) {
+            return Optional.empty();
+        }
+        User owner = new User(new UserId(segments.get(0)));
+        return Optional.of(owner).filter(accountService::isLocked)
+            .flatMap(o -> documentRepository.findMovedTo(o, new DocumentId(segments.get(2))))
+            .map(newOwner -> Response.status(GONE)
+                .header("Location", "/users/" + newOwner.id().id() + "/documents/" + segments.get(2)).build());
+    }
+
+    // ADR 0024: an account scheduled for deletion is locked. Its owner may only look at its status and
+    // cancel the deletion; everybody else may still read what it owns (to adopt or copy it), but not add
+    // to it. The adoption writes into the tree of the one who adopts, so it is no exception.
+    private boolean isLockedOut(ContainerRequestContext requestContext, DecodedToken token) {
+        List<String> segments = pathSegments(requestContext.getUriInfo());
+        String method = requestContext.getMethod();
+        String subject = token.jwt().getSubject();
+        String owner = segments.stream().findFirst().orElse("");
+        if (NO_USER_TREE.contains(owner)) {
+            // Signing in again (verifications) is what a locked account needs to cancel its deletion.
+            return false;
+        }
+        // The route below the owner, e.g. "GET devices/x/public-keys/0" - one text instead of many tests.
+        String route = method + " " + String.join("/", segments.stream().skip(1).toList());
+        boolean ownerLocked = !token.isGuest() && accountService.isLocked(new User(new UserId(subject)));
+        if (ownerLocked && !(owner.equals(subject) && OPEN_WHILE_LOCKED.matcher(route).matches())) {
+            return true;
+        }
+        // The registration (POST /users) has no owner in its path.
+        return !SAFE_METHODS.contains(method) && !owner.isEmpty() && !owner.equals(subject)
+            && accountService.isLocked(new User(new UserId(owner)));
     }
 
     // A guest (ADR 0013 A4) authenticates with a bearer token, a local session with the cookie. The
@@ -162,6 +226,9 @@ public class RolesFilter implements ContainerRequestFilter {
         if ("owner".equals(role)) {
             return currentPrincipal.equals(contextUser)
                 && (!guest || GuestPolicy.allowsOwner(requestContext.getMethod(), pathSegments(uriInfo)));
+        }
+        if ("authenticated".equals(role)) {
+            return true;
         }
         if (!"member".equals(role)) {
             // Only "owner"/"member" are used across the resources (see @RolesAllowed). Deny anything

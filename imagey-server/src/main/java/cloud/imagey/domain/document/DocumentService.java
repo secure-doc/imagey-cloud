@@ -25,10 +25,13 @@ import jakarta.validation.ValidationException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import cloud.imagey.domain.contact.ContactRepository;
 import cloud.imagey.domain.document.AccessPath.Hop;
 import cloud.imagey.domain.encryption.EncryptedContent;
 import cloud.imagey.domain.encryption.EncryptedSharedKey;
 import cloud.imagey.domain.federation.FederationSettings;
+import cloud.imagey.domain.user.AccountService;
+import cloud.imagey.domain.user.AccountState;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.infrastructure.PayloadTooLargeException;
 import cloud.imagey.infrastructure.PreconditionFailedException;
@@ -47,6 +50,39 @@ public class DocumentService {
 
     @Inject
     private FederationSettings federationSettings;
+    @Inject
+    private AccountService accountService;
+    @Inject
+    private ContactRepository contactRepository;
+
+    /**
+     * Takes over a chat or a group from a contact whose account is scheduled for deletion (ADR 0024):
+     * the server moves the ciphertext into {@code caller}'s tree, nothing is re-encrypted.
+     *
+     * @throws DocumentMovedException     if somebody adopted the document already
+     * @throws ResourceForbiddenException unless {@code from} is leaving, a contact of {@code caller}, and
+     *                                    {@code caller} reaches the document
+     * @throws ResourceNotFoundException  if {@code from} has no such document
+     * @throws ResourceConflictException  if {@code caller} has a document with this id already
+     */
+    public void adopt(User caller, DocumentId documentId, User from, AccessPath accessPath) {
+        Optional<User> movedTo = documentRepository.findMovedTo(from, documentId);
+        if (movedTo.isPresent()) {
+            throw new DocumentMovedException(movedTo.get());
+        }
+        if (accountService.state(from) != AccountState.DELETION_SCHEDULED
+            || !contactRepository.findCounterparts(caller).contains(from)
+            || !documentRepository.verifyAccess(from, documentId, caller, accessPath)) {
+            throw new ResourceForbiddenException("Cannot adopt " + documentId.id());
+        }
+        if (!documentRepository.documentExists(from, documentId)) {
+            throw new ResourceNotFoundException(documentId.id());
+        }
+        if (documentRepository.documentExists(caller, documentId)) {
+            throw new ResourceConflictException("The document exists already");
+        }
+        documentRepository.move(from, documentId, caller);
+    }
 
     /**
      * Replaces the metadata of a document, or creates it if {@code current} is empty. A document is not

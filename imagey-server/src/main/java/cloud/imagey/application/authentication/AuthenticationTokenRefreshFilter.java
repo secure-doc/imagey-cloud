@@ -92,7 +92,8 @@ public class AuthenticationTokenRefreshFilter implements ContainerResponseFilter
         }
         User user = new User(new UserId(decoded.get().jwt().getSubject()));
         LOG.info("Refreshing trusted authentication cookie");
-        responseContext.getHeaders().add("Set-Cookie", tokenService.authenticationCookie(user, true, decoded.get().device()));
+        responseContext.getHeaders().add("Set-Cookie",
+            tokenService.authenticationCookie(user, true, decoded.get().device(), decoded.get().authTime()));
     }
 
     private static boolean isPublicRoute(ContainerRequestContext requestContext) {
