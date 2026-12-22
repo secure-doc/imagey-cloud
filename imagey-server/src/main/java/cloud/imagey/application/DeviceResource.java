@@ -34,7 +34,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
-import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.POST;
@@ -56,6 +55,7 @@ import cloud.imagey.domain.token.Kid;
 import cloud.imagey.domain.user.Device;
 import cloud.imagey.domain.user.DeviceId;
 import cloud.imagey.domain.user.DeviceRepository;
+import cloud.imagey.domain.user.DeviceService;
 import cloud.imagey.domain.user.EncryptedDeviceInfo;
 import cloud.imagey.domain.user.User;
 
@@ -67,7 +67,7 @@ import cloud.imagey.domain.user.User;
  *
  * <p>All endpoints require the {@code owner} role, but an emailed link is enough to get that one. Writes
  * that could damage existing devices therefore also require a session bound to a device (ADR 0018), which
- * only {@link ChallengeResource} issues.
+ * only {@link ChallengeResource} issues. {@link DeviceService} decides who may write what.
  */
 @ApplicationScoped
 @Path("{userId}/devices")
@@ -77,6 +77,8 @@ public class DeviceResource {
 
     @Inject
     private DeviceRepository deviceRepository;
+    @Inject
+    private DeviceService deviceService;
     @Inject
     private HttpServletRequest request;
     @Inject
@@ -90,13 +92,7 @@ public class DeviceResource {
         return deviceRepository.loadDevices(user);
     }
 
-    /**
-     * The info is opaque ciphertext to us (ADR 0017), sent as a JSON string. A device's info can
-     * only be stored once the device is registered, otherwise any id would show up as a device.
-     * Who may write it is decided by ADR 0018: a session bound to an activated device, or - the
-     * one write of a freshly registered device, made on the email session - the first info of a
-     * device that is neither activated nor described yet.
-     */
+    /** The info is opaque ciphertext to us (ADR 0017), sent as a JSON string. */
     @PUT
     @RolesAllowed("owner")
     @Path("{deviceId}/info")
@@ -106,19 +102,7 @@ public class DeviceResource {
         @PathParam("deviceId") DeviceId deviceId,
         String info) {
 
-        if (!deviceRepository.isRegistered(user, deviceId)) {
-            throw new NotFoundException();
-        }
-        EncryptedDeviceInfo parsed = parseDeviceInfo(info);
-        boolean boundToActivatedDevice = sessionDevice()
-            .filter(device -> deviceRepository.isActivated(user, device))
-            .isPresent();
-        boolean firstInfoOfPendingDevice = !deviceRepository.isActivated(user, deviceId)
-            && deviceRepository.loadDeviceInfo(user, deviceId).isEmpty();
-        if (!boundToActivatedDevice && !firstInfoOfPendingDevice) {
-            throw new ForbiddenException("The session is not bound to an activated device.");
-        }
-        deviceRepository.storeDeviceInfo(user, deviceId, parsed);
+        deviceService.storeInfo(user, deviceId, parseDeviceInfo(info), sessionDevice());
         return Response.ok().build();
     }
 
@@ -132,8 +116,10 @@ public class DeviceResource {
                 return new EncryptedDeviceInfo(info.getString());
             }
         } catch (JsonException | IllegalArgumentException e) {
-            LOG.debug("Invalid device info", e);
+            // Without the exception: its message may contain the unchecked input
+            LOG.debug("Device info is malformed");
         }
+        LOG.info("Device info refused: not a base64 JSON string");
         throw new BadRequestException("Device info must be a base64 JSON string");
     }
 
@@ -146,7 +132,7 @@ public class DeviceResource {
         @PathParam("deviceId") DeviceId deviceId,
         String key) throws IOException {
 
-        deviceRepository.storeDevicePublicKey(user, deviceId, new PublicKey(key));
+        deviceService.registerDevice(user, deviceId, new PublicKey(key));
         return Response.ok().build();
     }
 
@@ -159,7 +145,6 @@ public class DeviceResource {
         @PathParam("deviceId") DeviceId deviceId,
         @PathParam("kid") Kid kid) throws IOException {
 
-        LOG.info("Loading public device key");
         return deviceRepository.loadDevicePublicKey(user, deviceId, kid).orElseThrow(NotFoundException::new);
     }
 
@@ -172,18 +157,7 @@ public class DeviceResource {
         @PathParam("deviceId") DeviceId deviceId,
         PrivateKeyMetadata key) throws IOException {
 
-        if (!deviceRepository.isRegistered(user, deviceId)) {
-            throw new NotFoundException();
-        }
-        // Only an activated device may hand the main key to another one, and only in its own name.
-        boolean boundToEncryptingDevice = sessionDevice()
-            .filter(device -> device.equals(key.encryptingDeviceId()))
-            .filter(device -> deviceRepository.isActivated(user, device))
-            .isPresent();
-        if (!boundToEncryptingDevice) {
-            throw new ForbiddenException("The session is not bound to the activated encrypting device.");
-        }
-        deviceRepository.storeEncryptedPrivateKey(user, deviceId, key);
+        deviceService.activate(user, deviceId, key, sessionDevice());
         return Response.ok().build();
     }
 
@@ -208,11 +182,7 @@ public class DeviceResource {
         @PathParam("deviceId") DeviceId deviceId,
         String recoveryKey) throws IOException {
 
-        // The recovery key only matters to the device it belongs to.
-        if (sessionDevice().filter(deviceId::equals).isEmpty()) {
-            throw new ForbiddenException("The session is not bound to this device.");
-        }
-        deviceRepository.storeDeviceRecoveryKey(user, deviceId, recoveryKey);
+        deviceService.storeRecoveryKey(user, deviceId, recoveryKey, sessionDevice());
         return Response.ok().build();
     }
 
@@ -224,14 +194,9 @@ public class DeviceResource {
         @PathParam("userId") User user,
         @PathParam("deviceId") DeviceId deviceId) throws IOException {
 
-        LOG.info("Loading device recovery key");
         return deviceRepository.loadDeviceRecoveryKey(user, deviceId).orElseThrow(NotFoundException::new);
     }
 
-    /**
-     * The subscription only matters to the device it belongs to (ADR 0020, same rule as the
-     * recovery key) - a session bound to a different, or no, device may not touch it.
-     */
     @PUT
     @RolesAllowed("owner")
     @Path("{deviceId}/push-subscription")
@@ -241,10 +206,9 @@ public class DeviceResource {
         @PathParam("deviceId") DeviceId deviceId,
         PushSubscriptionRequest subscription) {
 
-        requireBoundToThisDevice(user, deviceId);
         PushSubscription validated = PushSubscription.parse(
             subscription.endpoint(), subscription.p256dh(), subscription.auth(), allowedPushHosts);
-        deviceRepository.storePushSubscription(user, deviceId, validated);
+        deviceService.storePushSubscription(user, deviceId, validated, sessionDevice());
         return Response.noContent().build();
     }
 
@@ -255,18 +219,8 @@ public class DeviceResource {
         @PathParam("userId") User user,
         @PathParam("deviceId") DeviceId deviceId) {
 
-        requireBoundToThisDevice(user, deviceId);
-        deviceRepository.deletePushSubscription(user, deviceId);
+        deviceService.deletePushSubscription(user, deviceId, sessionDevice());
         return Response.noContent().build();
-    }
-
-    private void requireBoundToThisDevice(User user, DeviceId deviceId) {
-        if (!deviceRepository.isRegistered(user, deviceId)) {
-            throw new NotFoundException();
-        }
-        if (sessionDevice().filter(deviceId::equals).isEmpty()) {
-            throw new ForbiddenException("The session is not bound to this device.");
-        }
     }
 
     /** The wire shape of a PUT body; validated and turned into a {@link PushSubscription} by the caller. */

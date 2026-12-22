@@ -4,7 +4,7 @@ Date: 2026-09-15
 
 ## Status
 
-Accepted 2026-10-06 - not yet implemented. Amended by ADR 0015 (decision 7)
+Accepted 2026-10-06, implemented. Amended by ADR 0015 (decision 7)
 and by the implementation review below ("Amendment (2026-10-06)"), which
 takes precedence where the two differ. Implementation plan:
 `docs/plans/federation.md`.
@@ -764,11 +764,13 @@ key URL or key fetch above refers to this path.
   A fetched key is only accepted if its `kid` equals its thumbprint, so a
   refetch for a `kid` the verifier already knows can never yield another key:
   a bad signature is never a reason to refetch.
-- **Known limit: the budget for first-time domains is global.** A caller who
-  names as many made-up domains per minute as the budget allows keeps real new
-  partners from being resolved during that minute (known domains are not
-  affected). Once the domain comes from an unauthenticated assertion (decision
-  4), the session endpoint needs a budget per client in addition.
+- **The budget for first-time domains has a part per client.** The domain
+  comes from an unauthenticated assertion (decision 4). Of the 30 first-time
+  domains per minute, one client address may therefore use 5
+  (`federation.key-fetch.new-domains-per-minute-and-client`). **Known limit:**
+  several client addresses together can still use up the budget and keep real
+  new partners from being resolved during that minute (known domains are not
+  affected).
 
 ### A11. Invitation entry and federated accept (F7, refines A1 and A2)
 

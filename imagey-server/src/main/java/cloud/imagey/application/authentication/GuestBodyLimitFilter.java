@@ -73,7 +73,7 @@ public class GuestBodyLimitFilter extends HttpFilter {
 
     // Answered before JAX-RS, so CorsFilter never sees it: a guest is always cross-origin, and
     // without these headers its browser would report a network error instead of the status.
-    private void refuse(HttpServletResponse response, int status) {
+    static void refuse(HttpServletResponse response, int status) {
         response.setStatus(status);
         response.setHeader("Connection", "close");
         CorsFilter.GUEST_HEADERS.forEach(response::setHeader);

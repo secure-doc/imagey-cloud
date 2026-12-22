@@ -42,6 +42,9 @@ public class DeviceRepository extends AbstractUserFileRepository {
 
     private static final Logger LOG = LogManager.getLogger(DeviceRepository.class);
 
+    // Per instance: this server runs as one instance.
+    private final Object pushSubscriptionLock = new Object();
+
     public List<Device> loadDevices(User user) {
         String devicesPrefix = join(getUserPrefix(user), "devices");
         return list(devicesPrefix).commonPrefixes().stream()
@@ -83,14 +86,7 @@ public class DeviceRepository extends AbstractUserFileRepository {
     }
 
     public Optional<PublicKey> loadDevicePublicKey(User user, DeviceId deviceId, Kid kid) {
-        Optional<PublicKey> publicKey =
-            findString(join(devicesFolder(user, deviceId), "public-keys", kid.id() + ".json")).map(PublicKey::new);
-        if (publicKey.isEmpty()) {
-            LOG.info("Public key does not exist.");
-        } else {
-            LOG.info("Public key loaded");
-        }
-        return publicKey;
+        return findString(join(devicesFolder(user, deviceId), "public-keys", kid.id() + ".json")).map(PublicKey::new);
     }
 
     public void storeEncryptedPrivateKey(User user, DeviceId deviceId, PrivateKeyMetadata metadata) {
@@ -111,22 +107,30 @@ public class DeviceRepository extends AbstractUserFileRepository {
     }
 
     public Optional<String> loadDeviceRecoveryKey(User user, DeviceId deviceId) {
-        Optional<String> recoveryKey = findString(join(devicesFolder(user, deviceId), "recovery-key.txt"));
-        if (recoveryKey.isEmpty()) {
-            LOG.info("Recovery key does not exist.");
-        } else {
-            LOG.info("Recovery key loaded");
-        }
-        return recoveryKey;
+        return findString(join(devicesFolder(user, deviceId), "recovery-key.txt"));
     }
 
     /** Overwrites, like {@link #storeDeviceRecoveryKey} - a re-subscribe (key rotation) replaces the old one. */
     public void storePushSubscription(User user, DeviceId deviceId, PushSubscription subscription) {
-        put(join(devicesFolder(user, deviceId), "push-subscription.json"), create().toJson(subscription));
+        synchronized (pushSubscriptionLock) {
+            put(join(devicesFolder(user, deviceId), "push-subscription.json"), create().toJson(subscription));
+        }
     }
 
     public void deletePushSubscription(User user, DeviceId deviceId) {
         delete(join(devicesFolder(user, deviceId), "push-subscription.json"));
+    }
+
+    /**
+     * Deletes the subscription that the push service reported as expired, unless the device has stored another
+     * one in the meantime.
+     */
+    public void deleteExpiredPushSubscription(User user, DeviceId deviceId, PushSubscription expired) {
+        synchronized (pushSubscriptionLock) {
+            findPushSubscription(user, deviceId)
+                .filter(expired::equals)
+                .ifPresent(subscription -> deletePushSubscription(user, deviceId));
+        }
     }
 
     /** Every device's subscription, keyed by {@link DeviceId} - unlike {@link #loadDevices}, nothing else. */
@@ -135,11 +139,14 @@ public class DeviceRepository extends AbstractUserFileRepository {
         Map<DeviceId, PushSubscription> subscriptions = new LinkedHashMap<>();
         for (String commonPrefix : list(devicesPrefix).commonPrefixes()) {
             DeviceId deviceId = new DeviceId(commonPrefix.substring(devicesPrefix.length() + 1, commonPrefix.length() - 1));
-            findString(join(devicesFolder(user, deviceId), "push-subscription.json"))
-                .flatMap(json -> parsePushSubscription(deviceId, json))
-                .ifPresent(subscription -> subscriptions.put(deviceId, subscription));
+            findPushSubscription(user, deviceId).ifPresent(subscription -> subscriptions.put(deviceId, subscription));
         }
         return subscriptions;
+    }
+
+    private Optional<PushSubscription> findPushSubscription(User user, DeviceId deviceId) {
+        return findString(join(devicesFolder(user, deviceId), "push-subscription.json"))
+            .flatMap(json -> parsePushSubscription(deviceId, json));
     }
 
     /** One unreadable file must not stop the push to the user's other devices. */
@@ -147,7 +154,8 @@ public class DeviceRepository extends AbstractUserFileRepository {
         try {
             return Optional.of(create().fromJson(json, PushSubscription.class));
         } catch (JsonException | JsonbException | ValidationException e) {
-            LOG.warn("Ignoring an invalid push subscription of device {}", deviceId.id(), e);
+            // Without the message, as it may quote the endpoint
+            LOG.warn("Ignoring an invalid push subscription of device {}: {}", deviceId.id(), e.getClass().getSimpleName());
             return Optional.empty();
         }
     }
@@ -166,14 +174,9 @@ public class DeviceRepository extends AbstractUserFileRepository {
     }
 
     private String convert(PrivateKeyMetadata key) {
-        return """
-            {
-                "kid": "0",
-                "encryptingDeviceId": "${deviceId}",
-                "key": "${key}"
-            }
-        """
-        .replace("${deviceId}", key.encryptingDeviceId().id())
-        .replace("${key}", key.key().key());
+        return create().toJson(Map.of(
+            "kid", "0",
+            "encryptingDeviceId", key.encryptingDeviceId().id(),
+            "key", key.key().key()));
     }
 }

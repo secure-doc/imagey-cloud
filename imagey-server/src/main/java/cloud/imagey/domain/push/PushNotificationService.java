@@ -73,7 +73,8 @@ public class PushNotificationService {
             Result result = gateway.send(
                 subscription.endpoint(), subscription.p256dh(), subscription.auth(), payload, highUrgency);
             if (result == Result.GONE) {
-                deviceRepository.deletePushSubscription(recipient, deviceId);
+                deviceRepository.deleteExpiredPushSubscription(recipient, deviceId, subscription);
+                LOG.debug("Push subscription of device {} has expired", deviceId.id());
             }
         } catch (RuntimeException e) {
             LOG.warn("Failed to push-notify a device", e);

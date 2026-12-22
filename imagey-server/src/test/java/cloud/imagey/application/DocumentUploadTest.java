@@ -168,6 +168,34 @@ public class DocumentUploadTest {
         assertThat(response.getStatusInfo().toEnum()).isEqualTo(BAD_REQUEST);
     }
 
+    @Test
+    @DisplayName("A file name under which the file could not be read is rejected")
+    void uploadWithUnreadableFileName() {
+        Response response = upload(fullBody(
+            jsonPart("metadata", metadataJson(user, FOLDER_ID, DOCUMENT_ID, user.id().id(), FOLDER_ID)),
+            binaryPart("folder", FOLDER_CONTENT),
+            binaryPart("document", DOCUMENT_CONTENT),
+            filePart("files", "image.jpg", "content")));
+
+        assertThat(response.getStatusInfo().toEnum()).isEqualTo(BAD_REQUEST);
+    }
+
+    @Test
+    @DisplayName("An upload with an empty folder or document is rejected and keeps the folder")
+    void uploadWithEmptyContent() {
+        byte[] folder = getDocument(user, FOLDER_ID);
+        String metadata = jsonPart("metadata", metadataJson(user, FOLDER_ID, DOCUMENT_ID, user.id().id(), FOLDER_ID));
+
+        Response emptyFolder = upload(fullBody(
+            metadata, binaryPart("folder", new byte[0]), binaryPart("document", DOCUMENT_CONTENT)));
+        Response emptyDocument = upload(fullBody(
+            metadata, binaryPart("folder", FOLDER_CONTENT), binaryPart("document", new byte[0])));
+
+        assertThat(emptyFolder.getStatusInfo().toEnum()).isEqualTo(BAD_REQUEST);
+        assertThat(emptyDocument.getStatusInfo().toEnum()).isEqualTo(BAD_REQUEST);
+        assertThat(getDocument(user, FOLDER_ID)).isEqualTo(folder);
+    }
+
     private User persistVictimsDocument() {
         User victim = new User(new UserId(VICTIM_ID));
         documentRepository.persist(victim, new DocumentId(DOCUMENT_ID), new EncryptedContent(VICTIMS_CONTENT));

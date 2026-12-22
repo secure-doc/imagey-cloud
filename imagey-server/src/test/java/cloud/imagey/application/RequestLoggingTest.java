@@ -49,16 +49,29 @@ import org.junit.jupiter.api.Test;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 
+import cloud.imagey.ForeignServer;
 import cloud.imagey.application.authentication.RegistrationFilter;
 import cloud.imagey.application.infrastructure.RequestIdFilter;
+import cloud.imagey.application.infrastructure.ResourceForbiddenExceptionMapper;
+import cloud.imagey.application.infrastructure.ResourceNotFoundExceptionMapper;
+import cloud.imagey.application.infrastructure.ValidationExceptionMapper;
 import cloud.imagey.domain.authentication.ChallengeService;
 import cloud.imagey.domain.authentication.ChallengeSignature;
+import cloud.imagey.domain.federation.FederationKeyResolver;
+import cloud.imagey.domain.token.TokenService;
+import cloud.imagey.domain.user.User;
+import cloud.imagey.domain.user.UserId;
+import cloud.imagey.infrastructure.federation.HttpFederationKeyFetcher;
 
 @MonoMeecrowaveConfig
 public class RequestLoggingTest {
 
     private static final String USER = "logging-test-user";
     private static final String DEVICE = "logging-test-device";
+    private static final List<Class<?>> OTHERS =
+        List.of(
+        FederationResource.class, FederationUserResource.class, ResourceForbiddenExceptionMapper.class,
+        ResourceNotFoundExceptionMapper.class, FederationKeyResolver.class, HttpFederationKeyFetcher.class);
 
     @ConfigurationInject
     private static Meecrowave.Builder config;
@@ -66,6 +79,9 @@ public class RequestLoggingTest {
     @Inject
     @ConfigProperty(name = "root.path")
     private String rootPath;
+
+    @Inject
+    private TokenService tokenService;
 
     private final RecordingAppender appender = new RecordingAppender();
 
@@ -81,12 +97,15 @@ public class RequestLoggingTest {
         appender.start();
         logger(ChallengeService.class).addAppender(appender);
         logger(RegistrationFilter.class).addAppender(appender);
+        OTHERS.forEach(type -> logger(type).addAppender(appender));
     }
 
     @AfterEach
     void cleanUp() throws Exception {
         logger(ChallengeService.class).removeAppender(appender);
         logger(RegistrationFilter.class).removeAppender(appender);
+        OTHERS.forEach(type -> logger(type).removeAppender(appender));
+        logger(ValidationExceptionMapper.class).removeAppender(appender);
         FileUtils.deleteDirectory(userData());
     }
 
@@ -110,6 +129,72 @@ public class RequestLoggingTest {
         LogEvent event = appender.onlyEvent();
         assertThat(event.getLevel()).isEqualTo(WARN);
         assertThat(message(event)).contains(DEVICE).doesNotContain(USER).doesNotContain(answer);
+    }
+
+    @Test
+    @DisplayName("A refused assertion is logged without the server and the address the caller names")
+    void refusedAssertionHidesUncheckedDomain() {
+        postAssertion(ForeignServer.assertion(claims -> claims.subject("bob@gmail.com").issuer("made-up.example")));
+
+        assertThat(appender.events).isNotEmpty();
+        assertThat(appender.events).extracting(RequestLoggingTest::message)
+            .noneSatisfy(message -> assertThat(message).containsAnyOf("made-up", "bob"));
+    }
+
+    @Test
+    @DisplayName("A forged signature of an assertion is a warning")
+    void forgedAssertionIsAWarning() {
+        postAssertion(ForeignServer.sign(
+            ForeignServer.defaults().subject("bob@gmail.com").build(),
+            ForeignServer.header(ForeignServer.publicKey()),
+            ForeignServer.generate()));
+
+        LogEvent event = appender.onlyEvent();
+        assertThat(event.getLevel()).isEqualTo(WARN);
+        assertThat(message(event)).contains("signature invalid");
+    }
+
+    @Test
+    @DisplayName("The refusal to vouch for a user names the reason, but neither the server nor the address")
+    void refusedVouchingNamesTheReason() {
+        String token = tokenService.generateAuthenticationToken(new User(new UserId(USER)), TokenService.ONE_HOUR).token();
+
+        newClient().target("http://localhost:" + config.getHttpPort()).path("users/" + USER + "/federation-assertions")
+            .request().header("Origin", "https://secure-doc.store").cookie("token", token)
+            .post(json("{\"aud\":\"made-up.example\",\"email\":\"bob@gmail.com\"}")).close();
+
+        LogEvent event = appender.onlyEvent();
+        assertThat(event.getLevel()).isEqualTo(INFO);
+        assertThat(message(event)).contains("address does not belong to the user").doesNotContain("made-up").doesNotContain("bob");
+    }
+
+    @Test
+    @DisplayName("A message to an unknown chat is logged without the chat and its owner")
+    void messageToUnknownChat() {
+        String token = tokenService.generateAuthenticationToken(new User(new UserId(USER)), TokenService.ONE_HOUR).token();
+
+        newClient().target("http://localhost:" + config.getHttpPort()).path("users/" + USER + "/documents/made-up/messages")
+            .request().cookie("token", token).post(Entity.text("content")).close();
+
+        LogEvent event = appender.onlyEvent();
+        assertThat(event.getLevel()).isEqualTo(INFO);
+        assertThat(message(event)).contains("unknown chat").doesNotContain("made-up").doesNotContain(USER);
+    }
+
+    @Test
+    @DisplayName("A verification for an unknown client URL is logged without the URL and the address")
+    void verificationForUnknownClientUrl() {
+        logger(ValidationExceptionMapper.class).addAppender(appender);
+        newClient().target("http://localhost:" + config.getHttpPort()).path("users/verifications")
+            .request().header("Origin", "https://made-up.example").post(json("{\"email\":\"bob@gmail.com\"}")).close();
+
+        LogEvent event = appender.onlyEvent();
+        assertThat(event.getLevel()).isEqualTo(INFO);
+        assertThat(message(event)).contains("client URL").doesNotContain("made-up").doesNotContain("bob");
+    }
+
+    private void postAssertion(String assertion) {
+        post("users/federation/sessions", json("{\"assertion\":\"" + assertion + "\"}"));
     }
 
     @Test

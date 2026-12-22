@@ -178,7 +178,7 @@ public class HttpFederationKeyFetcher implements FederationKeyFetcher {
             Thread.currentThread().interrupt();
             return FetchResult.failure(Failure.UNREACHABLE);
         } catch (ExecutionException e) {
-            LOG.warn("Fetching the federation key of {} failed unexpectedly", normalized, e.getCause());
+            LOG.error("Fetching a federation key failed unexpectedly", e.getCause());
             return FetchResult.failure(Failure.UNREACHABLE);
         }
     }
@@ -201,10 +201,9 @@ public class HttpFederationKeyFetcher implements FederationKeyFetcher {
         try {
             return (insecureDomains.contains(domain) ? insecureClient : client).execute(request, this::read);
         } catch (IOException e) {
-            Failure failure = failureOf(e);
-            LOG.info("Federation key of {} not available: {}", domain, failure);
-            LOG.debug("Federation key of {} not available", domain, e);
-            return FetchResult.failure(failure);
+            // The caller logs the failure. The message of the exception would name the domain, see docs/Logging.md
+            LOG.debug("Fetching a federation key failed with {}", e.getClass().getSimpleName());
+            return FetchResult.failure(failureOf(e));
         }
     }
 

@@ -30,6 +30,7 @@ public final class FederationDomain {
     private static final int MAX_LENGTH = 253;
     private static final int MAX_LABEL_LENGTH = 63;
     private static final int MAX_PORT = 65535;
+    private static final int DEFAULT_PORT = 443;
     private static final Pattern LABEL = Pattern.compile("[a-z0-9]([a-z0-9-]*[a-z0-9])?");
     private static final Pattern NUMERIC = Pattern.compile("[0-9]+");
     private static final Pattern PORT = Pattern.compile("[0-9]{1,5}");
@@ -37,7 +38,10 @@ public final class FederationDomain {
     private FederationDomain() {
     }
 
-    /** The lower-cased domain, or empty if {@code domain} is not a plain {@code host[:port]}. */
+    /**
+     * The lower-cased domain without the default port, so that a server has one name only: its users would
+     * get several ids here otherwise. Or empty if {@code domain} is not a plain {@code host[:port]}.
+     */
     public static Optional<String> normalize(String domain) {
         if (domain == null) {
             return Optional.empty();
@@ -45,16 +49,24 @@ public final class FederationDomain {
         String value = domain.toLowerCase(Locale.ROOT);
         int colon = value.indexOf(':');
         String host = colon < 0 ? value : value.substring(0, colon);
-        if (colon >= 0 && !isPort(value.substring(colon + 1))) {
+        if (!isHost(host)) {
             return Optional.empty();
         }
-        return isHost(host) ? Optional.of(value) : Optional.empty();
+        if (colon < 0) {
+            return Optional.of(host);
+        }
+        String port = value.substring(colon + 1);
+        return isPort(port) ? Optional.of(withPort(host, Integer.parseInt(port))) : Optional.empty();
     }
 
     /** The host of a normalized domain, without the port. */
     public static String host(String domain) {
         int colon = domain.indexOf(':');
         return colon < 0 ? domain : domain.substring(0, colon);
+    }
+
+    private static String withPort(String host, int port) {
+        return port == DEFAULT_PORT ? host : host + ":" + port;
     }
 
     private static boolean isPort(String port) {

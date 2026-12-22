@@ -105,6 +105,19 @@ public class RegistrationFilterTest {
     }
 
     @Test
+    @DisplayName("The address cannot add parameters to the redirect")
+    public void redirectEncodesTheAddress() {
+        Token registrationToken = tokenService.generateRegistrationToken(new Email("a+b&userid=x#y@imagey.cloud"), MAX_VALUE);
+
+        Response response = newClient()
+            .target("http://localhost:" + config.getHttpPort() + "/registrations/" + registrationToken.token())
+            .request().header("Origin", "https://secure-doc.store")
+            .get();
+
+        assertThat(response.getLocation().toString()).contains("email=a%2Bb%26userid%3Dx%23y%40imagey.cloud&userId=");
+    }
+
+    @Test
     @DisplayName("Registration for an already registered user still redirects (create is idempotent)")
     public void registrationForExistingUser() {
         Token registrationToken = tokenService.generateRegistrationToken(new Email("mary@imagey.cloud"), MAX_VALUE);

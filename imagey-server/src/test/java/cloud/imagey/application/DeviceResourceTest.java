@@ -180,7 +180,7 @@ public class DeviceResourceTest {
 
         assertThat(response.getStatus()).isEqualTo(OK.getStatusCode());
         assertThat(new File(secondDevice(), "private-keys/0.json")).content()
-            .contains("\"encryptingDeviceId\": \"" + FIRST_DEVICE + "\"", "\"key\": \"a2V5\"");
+            .contains("\"encryptingDeviceId\":\"" + FIRST_DEVICE + "\"", "\"key\":\"a2V5\"");
     }
 
     @Test
@@ -252,6 +252,10 @@ public class DeviceResourceTest {
         assertThat(requestBoundTo(FIRST_DEVICE, path)
             .put(json(subscriptionBody("https://evil.example.com/x"))).getStatus())
             .isEqualTo(BAD_REQUEST.getStatusCode());
+        for (String incomplete : new String[] {"{}", "{\"endpoint\":\"https://fcm.googleapis.com/x\"}"}) {
+            assertThat(requestBoundTo(FIRST_DEVICE, path).put(json(incomplete)).getStatus())
+                .as(incomplete).isEqualTo(BAD_REQUEST.getStatusCode());
+        }
     }
 
     @Test

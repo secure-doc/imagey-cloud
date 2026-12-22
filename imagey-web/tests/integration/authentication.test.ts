@@ -46,6 +46,31 @@ test("new user enters wrong email", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("spaces around the email address are ignored, a list is refused", async ({
+  page,
+}) => {
+  const requested: string[] = [];
+  await page.route("**/users/verifications", (route) => {
+    requested.push(route.request().postData() ?? "");
+    return route.fulfill({ status: 202 });
+  });
+  await page.goto("/");
+  const emailInput = page.getByPlaceholder("email@imagey.cloud");
+  const confirm = page.getByRole("button", { name: "Confirm", exact: true });
+
+  await emailInput.fill("joe@imagey.cloud, mary@imagey.cloud");
+  await confirm.click();
+  await expect(
+    page.getByText("Please enter a valid email address."),
+  ).toBeVisible();
+  expect(requested).toEqual([]);
+
+  await emailInput.fill(" joe@imagey.cloud ");
+  await confirm.click();
+  await expect(page.getByText(/mail with a link/)).toBeVisible();
+  expect(requested).toEqual([JSON.stringify({ email: "joe@imagey.cloud" })]);
+});
+
 test("new user visits page", async ({ page }) => {
   // Given: a brand-new visitor has no userId, so the client never looks up a
   // public key - it just asks the server to mail a verification link.
@@ -59,7 +84,7 @@ test("new user visits page", async ({ page }) => {
         })
         .jsonBody({ email: "joe@imagey.cloud" }),
     )
-    .willRespondWith(201)
+    .willRespondWith(202)
     .executeTest(async (mockServer) => {
       // When
       await setupMockServer(page, mockServer);
@@ -71,7 +96,7 @@ test("new user visits page", async ({ page }) => {
       await page.getByRole("button", { name: "Confirm", exact: true }).click();
 
       // Then
-      await expect(page.getByText(/verification link/)).toBeVisible();
+      await expect(page.getByText(/mail with a link/)).toBeVisible();
       await expect.poll(() => runningPactRequests).toBe(0);
     });
 });
@@ -135,7 +160,7 @@ test("existing user visits page with new device", async ({ page }) => {
       await page.getByRole("button", { name: "Confirm", exact: true }).click();
 
       // Then
-      await expect(page.getByText(/login link/)).toBeVisible();
+      await expect(page.getByText(/mail with a link/)).toBeVisible();
       await expect.poll(() => runningPactRequests).toBe(0);
     });
 });
@@ -218,7 +243,7 @@ test.skip("existing user visits page with invalid token", async ({ page }) => {
       await page.getByRole("button", { name: "Confirm", exact: true }).click();
 
       // Then
-      await expect(page.getByText(/login link/)).toBeVisible();
+      await expect(page.getByText(/mail with a link/)).toBeVisible();
       await expect.poll(() => runningPactRequests).toBe(0);
     });
 });

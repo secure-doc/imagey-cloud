@@ -21,8 +21,11 @@ import static jakarta.ws.rs.client.Entity.json;
 import static jakarta.ws.rs.core.Response.Status.BAD_REQUEST;
 import static jakarta.ws.rs.core.Response.Status.CONFLICT;
 import static jakarta.ws.rs.core.Response.Status.CREATED;
+import static jakarta.ws.rs.core.Response.Status.NOT_FOUND;
 import static jakarta.ws.rs.core.Response.Status.NO_CONTENT;
 import static jakarta.ws.rs.core.Response.Status.OK;
+import static jakarta.ws.rs.core.Response.Status.SERVICE_UNAVAILABLE;
+import static jakarta.ws.rs.core.Response.Status.TOO_MANY_REQUESTS;
 import static jakarta.ws.rs.core.Response.Status.Family.SUCCESSFUL;
 import static java.lang.Integer.MAX_VALUE;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -47,6 +50,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.icegreen.greenmail.base.GreenMailOperations;
+
 import cloud.imagey.domain.contact.ContactExchange;
 import cloud.imagey.domain.contact.ContactRepository;
 import cloud.imagey.domain.contact.ContactStatus;
@@ -57,6 +62,7 @@ import cloud.imagey.domain.encryption.EncryptedContent;
 import cloud.imagey.domain.mail.Email;
 import cloud.imagey.domain.token.TokenService;
 import cloud.imagey.domain.user.User;
+import cloud.imagey.domain.user.UserId;
 import cloud.imagey.junit.GreenMail;
 
 // Full-stack integration test for the whole contact-request lifecycle over HTTP: the
@@ -80,15 +86,22 @@ public class ContactRequestTest {
     private static final EncryptedContactInfo INVITER_INFO = new EncryptedContactInfo("aW52aXRlci1pbmZv");
     private static final EncryptedContactInfo INVITEE_INFO = new EncryptedContactInfo("aW52aXRlZS1pbmZv");
 
+    private static final Email NEWCOMER = new Email("newcomer@imagey.cloud");
+
     @ConfigurationInject
     private static Meecrowave.Builder config;
     @Inject
     @ConfigProperty(name = "root.path")
     private String rootPath;
     @Inject
+    @ConfigProperty(name = "contact-requests.per-day")
+    private int requestsPerDay;
+    @Inject
     private TokenService tokenService;
     @Inject
     private ContactRepository contactRepository;
+    @Inject
+    private GreenMailOperations greenMail;
     @Inject
     private DocumentRepository documentRepository;
 
@@ -112,6 +125,17 @@ public class ContactRequestTest {
         assertThat(response.getStatus()).isEqualTo(CREATED.getStatusCode());
         assertThat(contactRepository.getContactExchange(mary, laura))
             .get().extracting(ContactExchange::status).isEqualTo(ContactStatus.INVITED);
+    }
+
+    @Test
+    @DisplayName("Only a single plain address can be invited, a list would get past the limit of requests")
+    public void inviteListOfAddresses() {
+        for (String invitee : new String[] {"a@x.de, b@x.de", "Joe <joe@z.de>", "abc"}) {
+            Response response = contactRequests(mary, mary, ORIGIN).post(json(invitation(new Email(invitee))));
+
+            assertThat(response.getStatus()).as(invitee).isEqualTo(BAD_REQUEST.getStatusCode());
+        }
+        assertThat(greenMail.getReceivedMessages()).isEmpty();
     }
 
     @Test
@@ -380,6 +404,104 @@ public class ContactRequestTest {
         assertThat(response.getStatus()).isEqualTo(BAD_REQUEST.getStatusCode());
     }
 
+    @Test
+    @DisplayName("If the invitation mail cannot be sent, the invitation can be repeated")
+    public void inviteAgainAfterFailedMail() {
+        String port = System.setProperty("smtp.port", "12345");
+        try {
+            assertThat(contactRequests(mary, mary, ORIGIN).post(json(invitation(NEWCOMER))).getStatus())
+                .isEqualTo(SERVICE_UNAVAILABLE.getStatusCode());
+        } finally {
+            // Not clearProperty: the port is the one of the running GreenMail
+            System.setProperty("smtp.port", port);
+        }
+
+        assertThat(contactRequests(mary, mary, ORIGIN).post(json(invitation(NEWCOMER))).getStatus())
+            .isEqualTo(CREATED.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("An inviter who withdraws an invitation may invite again")
+    public void inviteAgainAfterWithdrawal() {
+        contactRequests(mary, mary, ORIGIN).post(json(invitation(emailOf(laura))));
+
+        contactRequest(mary, mary, laura, ORIGIN).delete();
+
+        assertThat(contactRequestsOf(laura)).doesNotContain(UserFactory.MARY_ID.id());
+        assertThat(contactRequests(mary, mary, ORIGIN).post(json(invitation(emailOf(laura)))).getStatus())
+            .isEqualTo(CREATED.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("An inviter cannot get around a denial by withdrawing the invitation")
+    public void withdrawalKeepsDenial() {
+        contactRequests(mary, mary, ORIGIN).post(json(invitation(emailOf(laura))));
+        contactRequest(laura, laura, mary, ORIGIN).delete();
+
+        contactRequest(mary, mary, laura, ORIGIN).delete();
+
+        assertThat(contactRequests(mary, mary, ORIGIN).post(json(invitation(emailOf(laura)))).getStatus())
+            .isEqualTo(CONFLICT.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("Inviting without an invitee or a body is rejected with 400")
+    public void inviteWithoutInvitee() {
+        for (String body: new String[] {"{\"inviterEmail\": \"\", \"chatId\": \"chat-nobody\"}", ""}) {
+            assertThat(contactRequests(mary, mary, ORIGIN).post(json(body)).getStatus())
+                .as(body).isEqualTo(BAD_REQUEST.getStatusCode());
+        }
+    }
+
+    @Test
+    @DisplayName("Inviting with the address of somebody else as the inviter is rejected")
+    public void inviteInTheNameOfSomebodyElse() {
+        for (String address: new String[] {emailOf(laura).address(), "unknown@imagey.cloud"}) {
+            String body = invitation(NEWCOMER).replace("\"inviterEmail\": \"\"", "\"inviterEmail\": \"" + address + "\"");
+
+            assertThat(contactRequests(mary, mary, ORIGIN).post(json(body)).getStatus())
+                .as(address).isEqualTo(BAD_REQUEST.getStatusCode());
+        }
+    }
+
+    @Test
+    @DisplayName("Accepting without the invitee's public key is rejected with 400")
+    public void acceptWithoutPublicKey() {
+        contactRequests(mary, mary, ORIGIN).post(json(invitation(emailOf(laura))));
+
+        Response response = contactRequest(laura, laura, mary, ORIGIN)
+            .put(json("{\"status\": \"ACCEPTED\", \"sharedKey\": \"AAAA\"}"));
+
+        assertThat(response.getStatus()).isEqualTo(BAD_REQUEST.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("Declining an unknown user is rejected and stores nothing")
+    public void declineUnknownUser() {
+        User unknown = new User(UserId.random());
+
+        Response response = contactRequest(mary, mary, unknown, ORIGIN).delete();
+
+        assertThat(response.getStatus()).isEqualTo(NOT_FOUND.getStatusCode());
+        assertThat(new File(rootPath, unknown.id().id())).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("Too many contact requests of one user are rejected with 429")
+    public void tooManyContactRequests() {
+        User inviter = new User(UserId.random());
+        for (int i = 0; i < requestsPerDay; i++) {
+            assertThat(contactRequests(inviter, inviter, ORIGIN).post(json(invitation(emailOf(laura)))).getStatus())
+                .isEqualTo(CREATED.getStatusCode());
+            contactRequest(inviter, inviter, laura, ORIGIN).delete();
+        }
+
+        Response response = contactRequests(inviter, inviter, ORIGIN).post(json(invitation(emailOf(laura))));
+
+        assertThat(response.getStatus()).isEqualTo(TOO_MANY_REQUESTS.getStatusCode());
+        assertThat(Long.parseLong(response.getHeaderString("Retry-After"))).isPositive();
+    }
+
     private String contactRequestsOf(User owner) {
         return newClient()
             .target("http://localhost:" + config.getHttpPort())
@@ -421,11 +543,11 @@ public class ContactRequestTest {
         return new Cookie.Builder("token").value(tokenService.generateAuthenticationToken(user, MAX_VALUE).token()).build();
     }
 
-    // The invitee is addressed by email (that is how you invite someone); inviterEmail is the
-    // caller's own address, needed only for the invitation mail to a not-yet-registered invitee.
+    // The invitee is addressed by email (that is how you invite someone). inviterEmail is the caller's
+    // own address, needed only for the invitation mail; it is empty if the client does not know it.
     private String invitation(Email invitee) {
         return "{\"invitee\": \"" + invitee.address() + "\","
-            + " \"inviterEmail\": \"inviter@imagey.cloud\","
+            + " \"inviterEmail\": \"\","
             + " \"publicKey\": " + PUBLIC_KEY + ","
             + " \"chatId\": \"" + CHAT_ID.id() + "\","
             + " \"contactInfo\": \"" + INVITER_INFO.content() + "\"}";

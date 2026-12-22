@@ -40,6 +40,7 @@ import cloud.imagey.infrastructure.federation.FederationDomain;
 import cloud.imagey.infrastructure.federation.FederationKeyFetcher;
 import cloud.imagey.infrastructure.federation.FetchResult;
 import cloud.imagey.infrastructure.federation.FetchResult.Failure;
+import cloud.imagey.infrastructure.federation.RateLimiter;
 
 /**
  * The public signing key of a foreign server (ADR 0013 decision 1): fetched from the server itself,
@@ -54,10 +55,9 @@ import cloud.imagey.infrastructure.federation.FetchResult.Failure;
  *   <li>concurrent callers for one domain share one fetch.</li>
  * </ul>
  *
- * <p>Known limit: the budget for new domains is global. A caller who names {@code newDomainsPerMinute}
- * made-up domains a minute uses it up, and a real new partner is then not resolved until the minute
- * is over (known domains are not affected). Once the callers are unauthenticated assertions (F4), a
- * budget per client must be added; see ADR 0013.
+ * <p>The callers are not authenticated, so one client may only use a part of the budget for new domains.
+ * Otherwise it could name made-up domains until a real new partner is not resolved any more. Known limit:
+ * several clients together still can, for a minute at a time (known domains are not affected); see ADR 0013.
  *
  * <p>The own domains are never fetched: their key is the one of this deployment.
  */
@@ -66,6 +66,7 @@ public class FederationKeyResolver {
 
     private static final Logger LOG = LogManager.getLogger(FederationKeyResolver.class);
     private static final int MAX_DOMAINS = 10_000;
+    private static final int MAX_CLIENTS = 10_000;
     private static final Duration NEW_DOMAIN_WINDOW = Duration.ofMinutes(1);
 
     @Inject
@@ -88,6 +89,7 @@ public class FederationKeyResolver {
     });
     private final Map<String, CompletableFuture<Entry>> inFlight = new ConcurrentHashMap<>();
     private final Deque<Instant> newDomainFetches = new ArrayDeque<>();
+    private final RateLimiter newDomainsOfClients = new RateLimiter(MAX_CLIENTS);
 
     public FederationKeyResolver() {
     }
@@ -102,8 +104,10 @@ public class FederationKeyResolver {
     /**
      * The public key of {@code domain} with this key id, or empty. Never throws for a failure of the
      * remote side - it is just no key.
+     *
+     * @param client the address of the caller that names the domain, for the budget of new domains
      */
-    public Optional<ECKey> resolve(String domain, String kid) {
+    public Optional<ECKey> resolve(String domain, String kid, String client) {
         Optional<String> normalized = FederationDomain.normalize(domain);
         if (!settings.enabled() || normalized.isEmpty() || kid == null) {
             return Optional.empty();
@@ -115,15 +119,15 @@ public class FederationKeyResolver {
         Instant now = clock.instant();
         Entry entry = cache.get(name);
         if (entry == null || !now.isBefore(entry.expires())) {
-            entry = load(name, entry, false);
+            entry = load(name, entry, false, client);
         } else if (entry.key(kid) == null && entry.success() && !now.isBefore(entry.fetchedAt().plus(settings.keyRefetchCooldown()))) {
-            entry = load(name, entry, true);
+            entry = load(name, entry, true, client);
         }
         return Optional.ofNullable(entry.key(kid));
     }
 
     // previous: what the cache held (maybe expired); valid: whether it is still to be trusted if the fetch fails
-    private Entry load(String domain, Entry previous, boolean valid) {
+    private Entry load(String domain, Entry previous, boolean valid, String client) {
         CompletableFuture<Entry> mine = new CompletableFuture<>();
         CompletableFuture<Entry> other = inFlight.putIfAbsent(domain, mine);
         if (other != null) {
@@ -131,7 +135,7 @@ public class FederationKeyResolver {
         }
         Entry entry = Entry.unusable(clock.instant());
         try {
-            entry = fetch(domain, previous, valid);
+            entry = fetch(domain, previous, valid, client);
             return entry;
         } finally {
             inFlight.remove(domain);
@@ -139,13 +143,12 @@ public class FederationKeyResolver {
         }
     }
 
-    private Entry fetch(String domain, Entry previous, boolean valid) {
+    private Entry fetch(String domain, Entry previous, boolean valid, String client) {
         Instant now = clock.instant();
         // Only a domain that has answered before is exempt from the budget: a domain that failed (or was
         // refused) would otherwise turn into a free refetch as soon as its negative entry has expired.
         // A refusal is not cached, so that it does not push valid entries out of the cache either.
-        if ((previous == null || !previous.success()) && !mayFetchNewDomain(now)) {
-            LOG.warn("Too many foreign domains to fetch a key for, not fetching {}", domain);
+        if ((previous == null || !previous.success()) && !mayFetchNewDomain(client, now)) {
             return Entry.unusable(now);
         }
         FetchResult result = fetcher.fetch(domain);
@@ -161,7 +164,8 @@ public class FederationKeyResolver {
         if (result.failure() == Failure.OVERLOADED) {
             return Entry.unusable(fetched);
         }
-        LOG.info("No federation key for {}: {}", domain, result.failure());
+        // Without the domain: anybody can name one here, and that of a self-hosted server may name a person
+        LOG.info("No federation key of an unknown server: {}", result.failure());
         return remember(domain, Entry.failed(fetched, settings.keyCacheNegative()));
     }
 
@@ -179,12 +183,18 @@ public class FederationKeyResolver {
         return entry;
     }
 
-    private boolean mayFetchNewDomain(Instant now) {
+    // The client first: what it is refused must not count for the others
+    private boolean mayFetchNewDomain(String client, Instant now) {
+        if (newDomainsOfClients.tryAcquire(client, settings.newDomainsPerMinuteAndClient(), NEW_DOMAIN_WINDOW, now).isPresent()) {
+            LOG.warn("Federation key not fetched: a client named too many unknown servers");
+            return false;
+        }
         synchronized (newDomainFetches) {
             while (!newDomainFetches.isEmpty() && !now.isBefore(newDomainFetches.peekFirst().plus(NEW_DOMAIN_WINDOW))) {
                 newDomainFetches.removeFirst();
             }
             if (newDomainFetches.size() >= settings.newDomainsPerMinute()) {
+                LOG.warn("Federation key not fetched: too many unknown servers were named");
                 return false;
             }
             newDomainFetches.addLast(now);

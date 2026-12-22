@@ -1767,6 +1767,18 @@ test.describe("Authentication flow error paths", () => {
     ).toBeVisible();
   });
 
+  test("asks to wait when too many mails were requested (429)", async ({
+    page,
+  }) => {
+    await page.route(`**/users/verifications`, (route) =>
+      route.fulfill({ status: 429 }),
+    );
+
+    await page.goto(`/?email=newcomer@imagey.cloud`);
+
+    await expect(page.getByText("Too many mails were requested")).toBeVisible();
+  });
+
   test("shows a generic error when starting auth fails with 500", async ({
     page,
   }) => {

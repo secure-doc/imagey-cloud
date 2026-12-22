@@ -30,7 +30,7 @@ Three properties of the system shape the design:
 ## Decision
 
 1. **Standard Web Push with VAPID** (RFC 8030/8291/8292). The server holds a
-   VAPID key pair from its configuration; without one, the feature is off and
+   VAPID key pair from its configuration; without one, or if the two keys are no pair, the feature is off and
    `GET /users/push/vapid-public-key` returns 404 (the JAX-RS application lives under `/users`). The payload is encrypted with
    JDK crypto only (ECDH P-256, HKDF, AES-128-GCM, ES256 JWT), tested against
    the RFC 8291 test vectors. No third-party web-push library.
@@ -42,14 +42,19 @@ Three properties of the system shape the design:
    demand (`withBoundSession`). The endpoint must be
    `https` on an allowlisted push host (configurable, default FCM, Mozilla,
    Apple, WNS), because the server sends POST requests to it. A 404/410
-   response from the push service deletes the subscription.
+   response from the push service deletes the subscription, unless the device
+   has stored a new one in the meantime.
 
    The push service may replace a subscription at any time
    (`pushsubscriptionchange`). The service worker cannot bind a session, so it
    only subscribes again. The page stores the new endpoint the next time the
    app starts for that account (`PushSubscriptionService.reconcile`): it
    compares the browser's endpoint with the one last stored for the device
-   and, if they differ, stores it with a bound session. Devices cannot be
+   and, if they differ, stores it with a bound session. It also replaces a
+   subscription that was created for another VAPID key: push services only
+   accept requests signed with the key a subscription was created for, so after
+   a change of the server's keys a device receives nothing until the app is
+   opened on it again. Devices cannot be
    deleted yet. Once they can, deleting a device must delete its subscription
    too.
 

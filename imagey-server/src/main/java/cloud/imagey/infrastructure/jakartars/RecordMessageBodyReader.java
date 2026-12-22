@@ -25,6 +25,7 @@ import java.lang.reflect.Type;
 import java.util.Map;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.validation.ValidationException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Context;
@@ -59,7 +60,28 @@ public class RecordMessageBodyReader extends AbstractRecordConverter implements 
         InputStream entityStream) throws IOException, WebApplicationException {
 
         MessageBodyReader<Map> jsonReader = providers.getMessageBodyReader(Map.class, Map.class, annotations, mediaType);
-        Map<String, Object> value = jsonReader.readFrom(Map.class, Map.class, annotations, mediaType, httpHeaders, entityStream);
+        Map<String, Object> value = readObject(
+            () -> jsonReader.readFrom(Map.class, Map.class, annotations, mediaType, httpHeaders, entityStream));
         return type.cast(instantiate(type, value::get));
+    }
+
+    // Without the message of the parser: it may quote the body, and this one ends up in the log.
+    private static Map<String, Object> readObject(JsonSource source) throws IOException {
+        Object value;
+        try {
+            value = source.read();
+        } catch (WebApplicationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new ValidationException("The body is no valid JSON object.");
+        }
+        if (value == null) {
+            throw new ValidationException("The body is no JSON object.");
+        }
+        return (Map<String, Object>)value;
+    }
+
+    private interface JsonSource {
+        Object read() throws IOException;
     }
 }

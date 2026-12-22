@@ -2,6 +2,7 @@ export enum ResponseError {
   UNAUTHORIZED,
   FORBIDDEN,
   NOT_FOUND,
+  TOO_MANY_REQUESTS,
   SERVICE_UNAVAILABLE,
   UNKNOWN,
 }

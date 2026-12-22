@@ -57,6 +57,8 @@ import cloud.imagey.domain.mail.Email;
 import cloud.imagey.domain.token.DecodedToken;
 import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
+import cloud.imagey.domain.user.User;
+import cloud.imagey.domain.user.UserMappingService;
 import cloud.imagey.junit.GreenMail;
 
 @GreenMail
@@ -71,6 +73,8 @@ public class InvitationTest {
     private String rootPath;
     @Inject
     private TokenService tokenService;
+    @Inject
+    private UserMappingService userMappingService;
     @Inject
     private GreenMailOperations greenMail;
     private Cookie marysToken;
@@ -90,13 +94,19 @@ public class InvitationTest {
     @Test
     @DisplayName("Invitation mail names the inviter and escapes markup in the inviter's address")
     public void invitationMailEscapesInviter() throws IOException, MessagingException {
+        // Given: only the owner of an address may invite with it
+        User inviter = new User(userMappingService.registerUser(new Email("<b>mary</b>@imagey.cloud")));
+        Cookie token = new Cookie.Builder("token")
+            .value(tokenService.generateAuthenticationToken(inviter, ONE_HOUR).token())
+            .build();
+
         // When
         newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/" + UserFactory.MARY_ID.id() + "/contact-requests")
+            .path("users/" + inviter.id().id() + "/contact-requests")
             .request()
             .header("Origin", "https://imagey.cloud")
-            .cookie(marysToken)
+            .cookie(token)
             .post(json("""
                 {
                     "invitee": "luise@imagey.cloud",
@@ -120,6 +130,21 @@ public class InvitationTest {
         assertThat(content.getBodyPart(1).getContent().toString())
             .contains("<strong>&lt;b&gt;mary&lt;/b&gt;@imagey.cloud</strong> invited you to Imagey")
             .contains(">Accept invitation</a>");
+    }
+
+    @Test
+    @DisplayName("Invitation mail of an inviter whose client does not know their address")
+    public void invitationMailWithoutInviterAddress() throws IOException, MessagingException {
+        newClient()
+            .target("http://localhost:" + config.getHttpPort())
+            .path("users/" + UserFactory.MARY_ID.id() + "/contact-requests")
+            .request()
+            .header("Origin", "https://imagey.cloud")
+            .cookie(marysToken)
+            .post(json("{\"invitee\": \"luise@imagey.cloud\", \"inviterEmail\": \"\", \"chatId\": \"chat-mary-luise\"}"));
+
+        MimeMultipart content = (MimeMultipart)greenMail.getReceivedMessages()[0].getContent();
+        assertThat(content.getBodyPart(0).getContent().toString()).contains("Someone invited you to Imagey");
     }
 
     @Test

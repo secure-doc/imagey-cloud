@@ -59,6 +59,11 @@ public class DocumentRepository extends AbstractUserFileRepository {
         put(metadataFile(user, documentId), metadata.content());
     }
 
+    /** @return {@code false} if the document exists already; nothing is written then */
+    public boolean persistIfAbsent(User user, DocumentId documentId, EncryptedContent metadata) {
+        return putIfAbsent(metadataFile(user, documentId), metadata.content());
+    }
+
     public void persist(User user, DocumentId documentId, FileName fileName, EncryptedContent content) {
         put(join(documentFolder(user, documentId), "files", fileName.name()), content.content());
     }
@@ -163,12 +168,22 @@ public class DocumentRepository extends AbstractUserFileRepository {
      * is a no-op, a different one is a 409.
      */
     public void create(User user, DocumentId documentId, EncryptedSharedKey sharedKey) {
+        writeKeyFile(keysFolder(user, documentId), keyFileName(documentId, sharedKey), toStoredKeyFile(sharedKey));
+    }
+
+    /** Like {@link #create}, but overwrites another key with the same kid. */
+    public void replaceKey(User user, DocumentId documentId, EncryptedSharedKey sharedKey) {
+        put(join(keysFolder(user, documentId), keyFileName(documentId, sharedKey)), jsonb.toJson(toStoredKeyFile(sharedKey)));
+    }
+
+    private String keyFileName(DocumentId documentId, EncryptedSharedKey sharedKey) {
+        return keyFileCrypto.fileName(documentId.id(), sharedKey.kid().id());
+    }
+
+    private StoredKeyFile toStoredKeyFile(EncryptedSharedKey sharedKey) {
         byte[] salt = keyFileCrypto.randomSalt();
         String witness = keyFileCrypto.witness(salt, sharedKey.issuer().id().id(), sharedKey.kid().id());
-        StoredKeyFile stored = new StoredKeyFile(
-            Base64.getEncoder().encodeToString(salt), witness, sharedKey.sharedKey());
-        String fileName = keyFileCrypto.fileName(documentId.id(), sharedKey.kid().id());
-        writeKeyFile(keysFolder(user, documentId), fileName, stored);
+        return new StoredKeyFile(Base64.getEncoder().encodeToString(salt), witness, sharedKey.sharedKey());
     }
 
     private void writeKeyFile(String folder, String fileName, StoredKeyFile stored) {
@@ -317,7 +332,7 @@ public class DocumentRepository extends AbstractUserFileRepository {
             try {
                 witnesses.add(new Witness(Base64.getDecoder().decode(stored.salt()), stored.witness()));
             } catch (IllegalArgumentException e) {
-                LOG.warn("Ignoring key file with a non-base64 salt {}", key);
+                LOG.warn("Ignoring a key file with a non-base64 salt");
             }
         }
         return witnesses;
@@ -330,7 +345,9 @@ public class DocumentRepository extends AbstractUserFileRepository {
             // A single half-written or legacy-format sibling key file must not turn the whole
             // witness folder scan into a 500 and lock every member out (see StoredKeyFile's
             // requireNonNull'd fields).
-            LOG.warn("Ignoring unreadable shared key file {}", key, e);
+            // Neither the key, which would reveal who has which document, nor the message, which may quote
+            // the content
+            LOG.warn("Ignoring an unreadable shared key file ({})", e.getClass().getSimpleName());
             return empty();
         }
     }

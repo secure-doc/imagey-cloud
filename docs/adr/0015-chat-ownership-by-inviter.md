@@ -135,10 +135,10 @@ To allow this, the `member` check gets one narrowly scoped fallback:
 - Still two roles (ADR 0004 decision 1); this is an additional way to satisfy
   `member`, not a new role, and it does not apply to any other document
   endpoint (metadata, keys, content, uploads).
-- **Never cached.** `declineInvitation` persists `DENIED` from any status, so
-  an `ACCEPTED` exchange can still be withdrawn; the provisional grant must be
-  re-evaluated on every request. After leg 3 the regular key entry takes over
-  and is cached as before.
+- **Never cached.** `declineInvitation` ends the exchange from any status (the
+  invitee denies it, the inviter withdraws it), so an `ACCEPTED` exchange can
+  still end; the provisional grant must be re-evaluated on every request. After
+  leg 3 the regular key entry takes over and is cached as before.
 - `MessageService.sendMessage` currently rejects a message for a chat whose
   document does not exist (the guard against a stray `messages` folder in the
   caller's own tree). It must accept the provisional case too - the guard's

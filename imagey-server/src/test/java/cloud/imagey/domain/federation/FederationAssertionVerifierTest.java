@@ -56,6 +56,8 @@ class FederationAssertionVerifierTest {
     private static final Instant NOW = Instant.now();
     private static final JOSEObjectType ASSERTION_TYPE = new JOSEObjectType("fed-assertion+jwt");
 
+    private static final String CLIENT = "203.0.113.7";
+
     @TempDir
     private Path root;
 
@@ -80,7 +82,7 @@ class FederationAssertionVerifierTest {
     @Test
     @DisplayName("A valid assertion proves the address at the issuer")
     void valid() {
-        VerifiedAssertion verified = verifier.verify(assertion(claims -> { }));
+        VerifiedAssertion verified = verifier.verify(assertion(claims -> { }), CLIENT);
 
         assertThat(verified.iss()).isEqualTo("foreign.test");
         assertThat(verified.sub()).isEqualTo(new Email("bob@gmail.com"));
@@ -93,7 +95,7 @@ class FederationAssertionVerifierTest {
     void disabled() {
         FederationSettings off = new FederationSettings(false);
 
-        assertThatThrownBy(() -> new FederationAssertionVerifier(off, null, null).verify("x")).isInstanceOf(InvalidAssertion.class);
+        assertThatThrownBy(() -> new FederationAssertionVerifier(off, null, null).verify("x", CLIENT)).isInstanceOf(InvalidAssertion.class);
     }
 
     @Test
@@ -171,7 +173,7 @@ class FederationAssertionVerifierTest {
     @Test
     @DisplayName("An assertion can be used once")
     void replay() {
-        VerifiedAssertion verified = verifier.verify(sign(foreignKey));
+        VerifiedAssertion verified = verifier.verify(sign(foreignKey), CLIENT);
 
         verifier.markUsed(verified);
 
@@ -183,7 +185,7 @@ class FederationAssertionVerifierTest {
     void verifyDoesNotConsume() {
         String assertion = sign(foreignKey);
 
-        verifier.verify(assertion);
+        verifier.verify(assertion, CLIENT);
 
         assertThat(refused(assertion)).isFalse();
     }
@@ -222,7 +224,7 @@ class FederationAssertionVerifierTest {
 
     private boolean refused(String assertion) {
         try {
-            verifier.verify(assertion);
+            verifier.verify(assertion, CLIENT);
             return false;
         } catch (InvalidAssertion e) {
             return true;

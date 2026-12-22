@@ -24,7 +24,23 @@ public class InvalidAssertion extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
+    private final boolean suspicious;
+
     public InvalidAssertion(String reason) {
+        this(reason, false);
+    }
+
+    private InvalidAssertion(String reason, boolean suspicious) {
         super(reason);
+        this.suspicious = suspicious;
+    }
+
+    /** A refusal that does not happen with an honest server and client. */
+    public static InvalidAssertion suspicious(String reason) {
+        return new InvalidAssertion(reason, true);
+    }
+
+    public boolean isSuspicious() {
+        return suspicious;
     }
 }

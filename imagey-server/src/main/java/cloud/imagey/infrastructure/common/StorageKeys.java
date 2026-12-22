@@ -42,7 +42,7 @@ public final class StorageKeys {
         return value;
     }
 
-    /** For other values that become exactly one segment of a key, e.g. file names. */
+    /** For other values that become exactly one segment of a key. */
     public static String requireSegment(String value, String name) {
         if (value == null || SEPARATOR.matcher(value).find() || !isHarmless(value)) {
             throw new ValidationException("Invalid " + name);

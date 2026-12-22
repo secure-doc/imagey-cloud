@@ -39,6 +39,39 @@ function subscriptionOf(subscription: PushSubscription): RawPushSubscription {
   };
 }
 
+// A subscription only works with the VAPID key it was created for. A browser
+// that does not tell that key is trusted to have the right one.
+function isFor(subscription: PushSubscription, vapidKey: Uint8Array): boolean {
+  const key = subscription.options?.applicationServerKey;
+  if (!key) {
+    return true;
+  }
+  const bytes = new Uint8Array(key);
+  return (
+    bytes.length === vapidKey.length &&
+    bytes.every((byte, i) => byte === vapidKey[i])
+  );
+}
+
+// The browser's subscription for this key, created if there is none. One for
+// another key (the server got a new one) has to go first: the browser refuses
+// to subscribe with a different key otherwise.
+async function subscribe(
+  registration: ServiceWorkerRegistration,
+  vapidKey: string,
+): Promise<PushSubscription> {
+  const applicationServerKey = urlBase64ToUint8Array(vapidKey);
+  const existing = await registration.pushManager.getSubscription();
+  if (existing && isFor(existing, applicationServerKey)) {
+    return existing;
+  }
+  await existing?.unsubscribe();
+  return registration.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey,
+  });
+}
+
 export const pushSubscriptionService = {
   support: (): PushSupport => {
     if (
@@ -99,11 +132,7 @@ export const pushSubscriptionService = {
       throw new Error("Push notifications are disabled on this server");
     }
     const registration = await serviceWorkerReady;
-    const subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapidKey),
-    });
-    const stored = subscriptionOf(subscription);
+    const stored = subscriptionOf(await subscribe(registration, vapidKey));
     await authenticationService.withBoundSession(
       userId,
       deviceKeyPair.privateKey,
@@ -167,7 +196,8 @@ export const pushSubscriptionService = {
   },
 
   // Makes sure the server knows the subscription this browser currently has.
-  // The push service can rotate it at any time (`pushsubscriptionchange`); the
+  // The push service can rotate it at any time (`pushsubscriptionchange`), and
+  // a new VAPID key of the server makes it useless; the
   // service worker can only subscribe again, but storing the new one needs a
   // device-bound session (ADR 0018), which only a page can establish. So this
   // runs when the app starts for an account that has push enabled.
@@ -188,18 +218,11 @@ export const pushSubscriptionService = {
     if (!registration) {
       return;
     }
-    let subscription = await registration.pushManager.getSubscription();
-    if (!subscription) {
-      const vapidKey = await pushSubscriptionRepository.loadVapidKey();
-      if (!vapidKey) {
-        return;
-      }
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapidKey),
-      });
+    const vapidKey = await pushSubscriptionRepository.loadVapidKey();
+    if (!vapidKey) {
+      return;
     }
-    const current = subscriptionOf(subscription);
+    const current = subscriptionOf(await subscribe(registration, vapidKey));
     if (current.endpoint === record.endpoint) {
       return;
     }

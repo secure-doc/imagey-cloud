@@ -26,6 +26,7 @@ import static jakarta.ws.rs.core.Response.Status.ACCEPTED;
 import static jakarta.ws.rs.core.Response.Status.CREATED;
 import static jakarta.ws.rs.core.Response.Status.FORBIDDEN;
 import static jakarta.ws.rs.core.Response.Status.FOUND;
+import static jakarta.ws.rs.core.Response.Status.NO_CONTENT;
 import static jakarta.ws.rs.core.Response.Status.SEE_OTHER;
 import static java.lang.Integer.MAX_VALUE;
 import static org.apache.commons.io.FileUtils.copyDirectory;
@@ -37,6 +38,7 @@ import java.io.File;
 import java.io.IOException;
 
 import jakarta.inject.Inject;
+import jakarta.mail.MessagingException;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.core.Cookie;
 import jakarta.ws.rs.core.Form;
@@ -126,7 +128,7 @@ public class RegistrationModeTest {
     void openRegistersUnknownAddress() {
         Response response = verify("joe@imagey.cloud");
 
-        assertThat(response.getStatus()).isEqualTo(CREATED.getStatusCode());
+        assertThat(response.getStatus()).isEqualTo(ACCEPTED.getStatusCode());
         assertThat(greenMail.getReceivedMessages()).hasSize(1);
     }
 
@@ -235,6 +237,33 @@ public class RegistrationModeTest {
         Response response = invite("luise@imagey.cloud");
 
         assertThat(response.getStatus()).isEqualTo(CREATED.getStatusCode());
+        assertThat(greenMail.getReceivedMessages()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("invite: inviting somebody again who has not registered yet sends another invitation mail")
+    void inviteAgainBeforeRegistration() throws MessagingException {
+        settings.useMode(INVITE);
+        invite("luise@imagey.cloud");
+
+        Response again = invite("luise@imagey.cloud");
+
+        assertThat(again.getStatus()).isEqualTo(NO_CONTENT.getStatusCode());
+        assertThat(greenMail.getReceivedMessages()).hasSize(2);
+        assertThat(greenMail.getReceivedMessages()[1].getAllRecipients()).extracting(Object::toString)
+            .containsExactly("luise@imagey.cloud");
+    }
+
+    @Test
+    @DisplayName("closed: a pending invitation is not sent again, because its link would not work")
+    void closedRefusesInvitingAgain() {
+        settings.useMode(INVITE);
+        invite("luise@imagey.cloud");
+        settings.useMode(CLOSED);
+
+        Response again = invite("luise@imagey.cloud");
+
+        assertThat(again.getStatus()).isEqualTo(FORBIDDEN.getStatusCode());
         assertThat(greenMail.getReceivedMessages()).hasSize(1);
     }
 

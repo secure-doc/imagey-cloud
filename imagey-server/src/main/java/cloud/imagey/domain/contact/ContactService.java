@@ -23,6 +23,8 @@ import static cloud.imagey.domain.contact.ContactStatus.RECEIVED;
 import static cloud.imagey.domain.token.TokenService.ONE_WEEK;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -32,8 +34,6 @@ import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.validation.ValidationException;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import cloud.imagey.domain.document.DocumentId;
@@ -61,11 +61,15 @@ import cloud.imagey.domain.user.UserMappingService;
 import cloud.imagey.domain.user.UserRepository;
 import cloud.imagey.infrastructure.ResourceConflictException;
 import cloud.imagey.infrastructure.ResourceForbiddenException;
+import cloud.imagey.infrastructure.ResourceNotFoundException;
+import cloud.imagey.infrastructure.TooManyRequestsException;
+import cloud.imagey.infrastructure.federation.RateLimiter;
 
 @ApplicationScoped
 public class ContactService {
 
-    private static final Logger LOG = LogManager.getLogger(ContactService.class);
+    private static final int MAX_LIMITED_USERS = 10_000;
+    private static final Duration LIMIT_WINDOW = Duration.ofDays(1);
 
     @Inject
     private TokenService tokenService;
@@ -95,20 +99,34 @@ public class ContactService {
     @Inject
     @ConfigProperty(name = "mail.invitation.action")
     private String invitationAction;
+    // How the mail names an inviter whose client does not know their address
+    @Inject
+    @ConfigProperty(name = "mail.invitation.unknown-inviter")
+    private String unknownInviter;
+    // The default lives here, not in the main microprofile-config.properties, because a value there
+    // would compete with the one of the test configuration.
+    @Inject
+    @ConfigProperty(name = "contact-requests.per-day", defaultValue = "50")
+    private int requestsPerDay;
+    @Inject
+    private Clock clock;
     @Inject
     private Event<PushEvent> pushEvent;
+
+    // Per instance: this server runs as one instance.
+    private final RateLimiter rateLimiter = new RateLimiter(MAX_LIMITED_USERS);
 
     /**
      * @param sender        the inviting account
      * @param senderEmail   the inviter's address, supplied by their client - used only to name the
-     *                      inviter in the invitation email, never stored
+     *                      inviter in the invitation email, never stored. Empty if the client does not
+     *                      know it; an address that is not the one of the inviter is refused
      * @param recipient     the address being invited; resolved to (or assigned) a {@link UserId} so
      *                      the pending request can be filed in the invitee's tree even before they
      *                      register
      * @param key           the inviter's public main key, stored on the request for the invitee to
      *                      derive the chat key on accept (ADR 0015)
-     * @param publicProfileId the inviter's "public-profile" Document id (see
-     *                      docs/plans/chat-public-profile.md), nullable - carried along so the
+     * @param publicProfileId the inviter's "public-profile" Document id, nullable - carried along so the
      *                      invitee can share their own public-profile with the inviter once
      *                      accepted, without a separate round-trip
      * @param chatId        the id of the chat the inviter will own (ADR 0015), chosen by their client;
@@ -117,15 +135,14 @@ public class ContactService {
      * @param contactInfo   the inviter's name and address, encrypted by their client for the invitee
      *                      (ADR 0016), nullable - stored verbatim
      * @return the invitee (by minted/resolved {@link UserId}) if a fresh request was filed, or
-     *         empty if an exchange between the two already existed and nothing was sent
+     *         empty if an exchange between the two already existed; an invitee who is not registered
+     *         yet gets another mail then
      */
     public Optional<User> invite(
         User sender, Email senderEmail, Email recipient, PublicKey key, DocumentId publicProfileId, DocumentId chatId,
         EncryptedContactInfo contactInfo) throws IOException {
         DomainName domain = currentDomain.get();
-        if (!allowedUrls.contains(domain)) {
-            throw new ValidationException("Invalid client URL");
-        }
+        validateMailData(domain, sender, senderEmail, recipient);
         validateNewChatId(sender, chatId);
 
         // Resolve the invitee's userId without touching the global mapping write-lock when they are
@@ -141,20 +158,24 @@ public class ContactService {
         ContactExchange currentExchange = recipientUser == null
             ? null
             : contactRepository.getContactExchange(sender, recipientUser).orElse(null);
-        if (currentExchange != null && currentExchange.status() == DENIED) {
-            // Block only the party whose request was denied from re-sending it. The party that did
-            // the declining stays free to invite the other side - their fresh INVITED exchange
-            // overwrites the stale DENIED one.
-            if (sender.equals(currentExchange.inviter())) {
-                throw new ResourceConflictException("Contact request rejected");
+        if (isDeniedRequestOf(sender, currentExchange)) {
+            throw new ResourceConflictException("Contact request rejected");
+        }
+        if (currentExchange != null && currentExchange.status() != DENIED) {
+            // A pending or completed exchange between these two already exists; it stays as it is.
+            if (!registered) {
+                repeatInvitation(domain, sender, senderEmail, recipient);
             }
-        } else if (currentExchange != null) {
-            // A pending or completed exchange between these two already exists; nothing to re-send.
             return Optional.empty();
         }
 
         requireInvitationsAllowed(registered);
+        requireWithinLimit(sender);
 
+        if (!registered) {
+            // Before the request is filed: if the mail cannot be sent, the inviter can simply try again.
+            sendInvitation(domain, sender, senderEmail, recipient);
+        }
         // A fresh request is being filed: mint (or look up) the invitee's userId now so the pending
         // request lands in their tree and the mapping already resolves once they register.
         if (recipientUser == null) {
@@ -162,25 +183,68 @@ public class ContactService {
         }
         contactRepository.persist(new ContactExchange(
             sender, recipientUser, INVITED, key, chatId, null, publicProfileId, contactInfo));
-
         if (registered) {
-            // Unregistered recipients have no device to push to yet - they only get the email below.
+            // Unregistered recipients have no device to push to yet - they only got the email above.
             pushEvent.fireAsync(new PushEvent(recipientUser, new ContactRequestPayload()));
-        } else {
-            // The invitee accepts this request as the last step of registration; it reads the
-            // inviter's public main key straight off its own persisted contact-request entry
-            // (GET /users/{invitee}/contact-requests) rather than from the link.
-            Token token = tokenService.generateInvitationToken(recipient, ONE_WEEK);
-            String link = domain.value() + "/invitations/" + token.token() + "?invited-by=" + sender.id().id();
-            mailService.send(recipient, new EmailTemplate(
-                new Email("invitation@" + domain.getHost()),
-                domain.getAppName(),
-                invitationSubject,
-                invitationBody,
-                new EmailAction(invitationAction, link)
-            ).formatted(domain.getAppName(), senderEmail.address()));
         }
         return Optional.of(recipientUser);
+    }
+
+    // Block only the party whose request was denied from re-sending it. The party that did the declining
+    // stays free to invite the other side - their fresh INVITED exchange overwrites the stale DENIED one.
+    private static boolean isDeniedRequestOf(User sender, ContactExchange exchange) {
+        return exchange != null && exchange.status() == DENIED && sender.equals(exchange.inviter());
+    }
+
+    // The link of the first mail expires after a week, and the mail may have got lost.
+    private void repeatInvitation(DomainName domain, User sender, Email senderEmail, Email recipient) {
+        requireInvitationsAllowed(false);
+        requireWithinLimit(sender);
+        sendInvitation(domain, sender, senderEmail, recipient);
+    }
+
+    // The invitee accepts the request as the last step of registration; they read the inviter's public
+    // main key straight off their own persisted contact-request entry (GET
+    // /users/{invitee}/contact-requests) rather than from the link.
+    private void sendInvitation(DomainName domain, User sender, Email senderEmail, Email recipient) {
+        Token token = tokenService.generateInvitationToken(recipient, ONE_WEEK);
+        String link = domain.value() + "/invitations/" + token.token() + "?invited-by=" + sender.id().id();
+        mailService.send(recipient, new EmailTemplate(
+            new Email("invitation@" + domain.getHost()),
+            domain.getAppName(),
+            invitationSubject,
+            invitationBody,
+            new EmailAction(invitationAction, link)
+        ).formatted(domain.getAppName(), isKnown(senderEmail) ? senderEmail.address() : unknownInviter));
+    }
+
+    private void validateMailData(DomainName domain, User sender, Email senderEmail, Email recipient) {
+        if (!allowedUrls.contains(domain)) {
+            throw new ValidationException("Invalid client URL");
+        }
+        if (recipient == null) {
+            throw new ValidationException("A contact request must carry an invitee.");
+        }
+        // Before the limit of requests, which a list of addresses would get past
+        if (!recipient.isMailbox()) {
+            throw new ValidationException("The address of the invitee is not valid.");
+        }
+        // Otherwise anybody could send invitations in the name of somebody else.
+        if (isKnown(senderEmail) && userMappingService.findUserId(senderEmail).filter(sender.id()::equals).isEmpty()) {
+            throw new ValidationException("The address of the inviter does not belong to them.");
+        }
+    }
+
+    private static boolean isKnown(Email email) {
+        return email != null && !email.address().isBlank();
+    }
+
+    // Counts requests to registered users, too: a limit for invitation mails only would reveal who is
+    // registered, and withdrawn requests can be repeated.
+    private void requireWithinLimit(User sender) {
+        rateLimiter.tryAcquire(sender.id().id(), requestsPerDay, LIMIT_WINDOW, clock.instant()).ifPresent(wait -> {
+            throw new TooManyRequestsException("Contact request refused: too many requests of this user", wait);
+        });
     }
 
     // An unknown address would get an invitation mail and, by it, an account.
@@ -212,6 +276,10 @@ public class ContactService {
 
         if (sharedKey == null) {
             throw new ValidationException("An accepted contact request must carry a sharedKey.");
+        }
+        if (publicKey == null) {
+            // Without it the inviter could not derive the chat key
+            throw new ValidationException("An accepted contact request must carry a publicKey.");
         }
 
         ContactExchange exchange = contactRepository.getContactExchange(invitee, inviter)
@@ -256,8 +324,8 @@ public class ContactService {
     /**
      * Provisional chat membership (ADR 0015 decision 4): between the invitee accepting and the
      * inviter creating the chat document, the invitee may already read and post the chat's messages.
-     * Must be evaluated on every request (never cached) - {@link #declineInvitation} can still turn
-     * the exchange into {@code DENIED}.
+     * Must be evaluated on every request (never cached) - {@link #declineInvitation} can still end the
+     * exchange.
      */
     public boolean isProvisionalChatMember(User owner, DocumentId chatId, User caller) {
         return contactRepository.getContactExchange(owner, caller)
@@ -268,14 +336,36 @@ public class ContactService {
             .isPresent();
     }
 
-    public void declineInvitation(User user, User requestor) throws IOException {
-        ContactExchange exchange = contactRepository.getContactExchange(user, requestor).orElse(null);
-        if (exchange != null) {
-            contactRepository.persist(new ContactExchange(
-                exchange.inviter(), exchange.invitee(), DENIED, exchange.publicKey(), exchange.chatId(),
-                exchange.sharedKey(), exchange.publicProfileId(), exchange.contactInfo()));
-        } else {
-            contactRepository.persist(new ContactExchange(requestor, user, DENIED, null, null, null, null, null));
+    /**
+     * Ends the exchange between the two. If the inviter does so, they only withdraw their request: it is
+     * removed, and they may invite again - unless it was denied already, which stays that way. If the
+     * invitee does so, it is denied, which blocks further requests of the inviter. They can also block
+     * a user who has not sent a request yet.
+     */
+    public void declineInvitation(User user, User contact) throws IOException {
+        ContactExchange exchange = contactRepository.getContactExchange(user, contact).orElse(null);
+        if (exchange == null) {
+            if (!userRepository.isRegistered(contact)) {
+                throw new ResourceNotFoundException("Denial refused: unknown user");
+            }
+            contactRepository.persist(new ContactExchange(contact, user, DENIED, null, null, null, null, null));
+        } else if (exchange.status() != DENIED) {
+            if (user.equals(exchange.inviter())) {
+                withdraw(exchange);
+            } else {
+                deny(exchange);
+            }
         }
+    }
+
+    private void withdraw(ContactExchange exchange) {
+        contactRepository.delete(exchange.invitee(), exchange.inviter());
+        contactRepository.delete(exchange.inviter(), exchange.invitee());
+    }
+
+    private void deny(ContactExchange exchange) {
+        contactRepository.persist(new ContactExchange(
+            exchange.inviter(), exchange.invitee(), DENIED, exchange.publicKey(), exchange.chatId(),
+            exchange.sharedKey(), exchange.publicProfileId(), exchange.contactInfo()));
     }
 }

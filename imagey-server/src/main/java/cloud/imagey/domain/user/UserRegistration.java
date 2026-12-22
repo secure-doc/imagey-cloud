@@ -16,6 +16,8 @@
  */
 package cloud.imagey.domain.user;
 
+import jakarta.validation.ValidationException;
+
 import cloud.imagey.domain.document.DocumentId;
 import cloud.imagey.domain.encryption.EncryptedContent;
 import cloud.imagey.domain.encryption.EncryptedPrivateKey;
@@ -44,4 +46,11 @@ public record UserRegistration(
     DocumentId profileId,
     EncryptedContent profile,
     EncryptedSharedKey profileSharedKey) {
+
+    // The rest is checked by RegistrationMetadata
+    public UserRegistration {
+        if (settings == null || documentList == null || chatList == null || profile == null) {
+            throw new ValidationException("A registration needs the contents of all four documents.");
+        }
+    }
 }

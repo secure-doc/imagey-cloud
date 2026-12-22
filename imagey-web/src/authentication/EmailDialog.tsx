@@ -6,6 +6,7 @@ interface EmailDialogProperties {
 }
 
 import { getAppName } from "../utils/appName";
+import { isEmailAddress } from "../utils/emailAddress";
 
 export default function EmailDialog({
   onEmailSelected,
@@ -20,7 +21,7 @@ export default function EmailDialog({
       return;
     }
     const data = new FormData(event.currentTarget);
-    const email = data.get("email")?.toString();
+    const email = data.get("email")?.toString().trim();
     if (email) {
       onEmailSelected(email);
     }
@@ -28,7 +29,7 @@ export default function EmailDialog({
 
   const validateInputs = () => {
     const email = document.getElementById("email") as HTMLInputElement;
-    if (!email.value || !/\S+@\S+\.\S+/.test(email.value)) {
+    if (!isEmailAddress(email.value.trim())) {
       setEmailError(true);
       setEmailErrorMessage(t("Please enter a valid email address."));
       return false;

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isEmailAddress } from "../utils/emailAddress";
 
 interface ContactRequestDialogProperties {
   onConfirm: (email: string) => void;
@@ -20,7 +21,7 @@ export default function ContactRequestDialog({
       return;
     }
     const data = new FormData(event.currentTarget);
-    const email = data.get("email")?.toString();
+    const email = data.get("email")?.toString().trim();
     if (email) {
       onConfirm(email);
     }
@@ -28,7 +29,7 @@ export default function ContactRequestDialog({
 
   const validateInputs = () => {
     const email = document.getElementById("email") as HTMLInputElement;
-    if (!email.value || !/\S+@\S+\.\S+/.test(email.value)) {
+    if (!isEmailAddress(email.value.trim())) {
       setEmailError(true);
       setEmailErrorMessage(t("Please enter a valid email address."));
       return false;

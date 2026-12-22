@@ -36,9 +36,11 @@ import jakarta.ws.rs.core.CacheControl;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.Response;
 
+import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import cloud.imagey.application.authentication.FederationBodyLimitFilter;
 import cloud.imagey.domain.federation.FederationAssertionVerifier;
 import cloud.imagey.domain.federation.FederationSettings;
 import cloud.imagey.domain.federation.FederationSigningKey;
@@ -46,13 +48,21 @@ import cloud.imagey.domain.federation.GuestSessionService;
 import cloud.imagey.domain.federation.InvalidAssertion;
 import cloud.imagey.domain.federation.VerifiedAssertion;
 import cloud.imagey.domain.token.Token;
-import cloud.imagey.infrastructure.federation.ClientAddress;
+import cloud.imagey.infrastructure.TooManyRequestsException;
 import cloud.imagey.infrastructure.federation.RateLimiter;
-import cloud.imagey.infrastructure.federation.TrustedProxies;
 
 /**
- * Server-to-server federation (ADR 0013). Like {@link PushResource} a literal segment below {@code
- * /users}, where the JAX-RS application lives; a user id is a UUID, so it never collides with one.
+ * The public side of <em>Federation</em> (see {@code CONTEXT.md}, ADR 0013): what others may call before this
+ * server knows them. Another server reads the key with which this one signs its <em>Assertions</em>, and the
+ * client of its user exchanges an Assertion for a <em>Guest Session</em>. The calls of the own users are in
+ * {@link FederationUserResource}.
+ *
+ * <p>Nobody is authenticated here, and to check an Assertion this server has to contact a server that the
+ * caller names. That is why the number of requests is limited, and why a refusal never tells the reason: it
+ * would reveal who was invited (decision 5).
+ *
+ * <p>Like {@link PushResource} a literal segment below {@code /users}, where the JAX-RS application lives; a
+ * user id is a UUID, so it never collides with one.
  */
 @ApplicationScoped
 @Path("federation")
@@ -60,7 +70,7 @@ public class FederationResource {
 
     private static final Logger LOG = LogManager.getLogger(FederationResource.class);
     private static final int MAX_CLIENTS = 10_000;
-    private static final int TOO_MANY_REQUESTS = 429;
+    private static final Duration LIMIT_WINDOW = Duration.ofMinutes(1);
     private static final int MAX_TOKEN_LENGTH = 4096;
 
     @Inject
@@ -76,11 +86,13 @@ public class FederationResource {
     private GuestSessionService guestSessions;
 
     @Inject
+    private ClientAddressProvider clientAddress;
+
+    @Inject
     private Clock clock;
 
     // Per instance, like the replay cache of the verifier: this server runs as one instance.
     private final RateLimiter rateLimiter = new RateLimiter(MAX_CLIENTS);
-    private volatile TrustedProxies proxies;
 
     /**
      * The public key with which this server signs its assertions, as a key set with one key. Public
@@ -107,7 +119,8 @@ public class FederationResource {
      * Exchanges the assertion of a foreign server for a guest session (F4). Public: the assertion is
      * the credential. Every refusal is the same 401 with an empty body - what failed is only logged -
      * so that nobody can ask this server whether an address was invited (ADR 0013 decision 5). The
-     * only other answer is 429, which says nothing about the request.
+     * other refusals say nothing about the invitation: 400 for a body that is no JSON object, 413 for one
+     * that is too large ({@link FederationBodyLimitFilter}) and 429 for too many requests.
      */
     @POST
     @Path("sessions")
@@ -118,23 +131,18 @@ public class FederationResource {
         if (!settings.enabled()) {
             throw new NotFoundException();
         }
-        String client = ClientAddress.of(servlet.getRemoteAddr(), servlet.getHeader("X-Forwarded-For"), proxies());
-        Optional<Duration> wait = rateLimiter.tryAcquire(
-            client, settings.sessionsPerMinute(), Duration.ofMinutes(1), clock.instant());
-        if (wait.isPresent()) {
-            return Response.status(TOO_MANY_REQUESTS)
-                .header("Retry-After", Math.max(1, wait.get().toSeconds()))
-                .build();
-        }
+        String client = clientAddress.clientOf(servlet);
+        requireWithinLimit(client);
         SessionRequest body = Optional.ofNullable(request).orElse(new SessionRequest(null, null));
         try {
-            VerifiedAssertion assertion = verifier.verify(body.assertion());
+            VerifiedAssertion assertion = verifier.verify(body.assertion(), client);
             GuestSessionService.Session session = guestSessions.establish(assertion, invitation(body.invitationToken()));
             // Last, and only for an assertion that let somebody in (see markUsed); establish is idempotent.
             verifier.markUsed(assertion);
+            LOG.debug("Federation session granted");
             return Response.ok(new SessionResponse(session.token().token(), session.userId().id(), session.expiresIn())).build();
         } catch (InvalidAssertion e) {
-            LOG.info("Federation session refused: {}", e.getMessage());
+            LOG.log(e.isSuspicious() ? Level.WARN : Level.INFO, "Federation session refused: {}", e.getMessage());
             return Response.status(Response.Status.UNAUTHORIZED).type(APPLICATION_JSON).entity("{}").build();
         }
     }
@@ -149,14 +157,10 @@ public class FederationResource {
         return Optional.of(new Token(token));
     }
 
-    // The trusted proxies are configuration and do not change while the server runs
-    private TrustedProxies proxies() {
-        TrustedProxies current = proxies;
-        if (current == null) {
-            current = new TrustedProxies(settings.trustedProxies());
-            proxies = current;
-        }
-        return current;
+    private void requireWithinLimit(String client) {
+        rateLimiter.tryAcquire(client, settings.sessionsPerMinute(), LIMIT_WINDOW, clock.instant()).ifPresent(wait -> {
+            throw new TooManyRequestsException("Federation session refused: too many requests of this client", wait);
+        });
     }
 
     public record SessionRequest(String assertion, String invitationToken) {

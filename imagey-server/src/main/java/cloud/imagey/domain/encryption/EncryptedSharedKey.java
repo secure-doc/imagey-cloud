@@ -16,7 +16,7 @@
  */
 package cloud.imagey.domain.encryption;
 
-import static java.util.Objects.requireNonNull;
+import jakarta.validation.ValidationException;
 
 import cloud.imagey.domain.token.Kid;
 import cloud.imagey.domain.user.User;
@@ -33,8 +33,8 @@ import cloud.imagey.domain.user.User;
 public record EncryptedSharedKey(User issuer, Kid kid, EncryptedSymmetricKey sharedKey) {
 
     public EncryptedSharedKey {
-        requireNonNull(issuer, "issuer");
-        requireNonNull(kid, "kid");
-        requireNonNull(sharedKey, "sharedKey");
+        if (issuer == null || kid == null || sharedKey == null) {
+            throw new ValidationException("A shared key needs issuer, kid and sharedKey.");
+        }
     }
 }

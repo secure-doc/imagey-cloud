@@ -17,6 +17,7 @@
 package cloud.imagey.domain.federation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
@@ -79,6 +80,40 @@ public class FederationSettingsTest {
         field.set(settings, "PT0S");
 
         assertThatThrownBy(() -> settings.onStartup(new Object())).isInstanceOf(IllegalStateException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"imagey.cloud", "imagey.cloud:8080", "https://["})
+    @DisplayName("An own url that names no server stops the server at startup, but only if it federates")
+    void invalidUrls(String url) {
+        FederationSettings enabled = new FederationSettings(true, List.of(new DomainName(url)));
+        FederationSettings disabled = new FederationSettings(false, List.of(new DomainName(url)));
+
+        assertThatThrownBy(() -> enabled.onStartup(new Object())).isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("secure-doc.urls");
+        assertThatCode(() -> disabled.onStartup(new Object())).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("The default port is not part of an own domain")
+    void ownDomainWithDefaultPort() {
+        FederationSettings settings = new FederationSettings(true, List.of(
+            new DomainName("https://imagey.cloud:443"), new DomainName("http://imagey.localhost:80")));
+
+        assertThat(settings.ownDomains()).containsExactlyInAnyOrder("imagey.cloud", "imagey.localhost");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"nginx", "10.0.0.0/40", "10.0.0.0/x"})
+    @DisplayName("A trusted proxy that is no address or range stops the server at startup")
+    void invalidTrustedProxies(String value) throws ReflectiveOperationException {
+        FederationSettings settings = new FederationSettings();
+        java.lang.reflect.Field field = FederationSettings.class.getDeclaredField("trustedProxies");
+        field.setAccessible(true);
+        field.set(settings, value);
+
+        assertThatThrownBy(() -> settings.onStartup(new Object())).isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("federation.trusted-proxies");
     }
 
     private static FederationSettings withTtl(String ttl) throws ReflectiveOperationException {

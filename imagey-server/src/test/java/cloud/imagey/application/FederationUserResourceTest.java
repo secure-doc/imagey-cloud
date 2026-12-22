@@ -104,6 +104,10 @@ public class FederationUserResourceTest {
         assertThat(assertion(mary, OWN, "imagey.cloud", UserFactory.MARY_EMAIL.address()).getStatus()).isEqualTo(403);
         assertThat(assertion(mary, OWN, "a/b.example", UserFactory.MARY_EMAIL.address()).getStatus()).isEqualTo(403);
         assertThat(assertion(mary, OWN, "10.0.0.1", UserFactory.MARY_EMAIL.address()).getStatus()).isEqualTo(403);
+        assertThat(assertion(mary, OWN, "imagey.cloud:443", UserFactory.MARY_EMAIL.address()).getStatus()).isEqualTo(403);
+        for (String origin: new String[] {"null", "https://[", "%"}) {
+            assertThat(assertion(mary, origin, "foreign.test", UserFactory.MARY_EMAIL.address()).getStatus()).as(origin).isEqualTo(403);
+        }
         assertThat(assertion(mary, "https://evil.example", "foreign.test", UserFactory.MARY_EMAIL.address()).getStatus())
             .isEqualTo(403);
     }
@@ -138,11 +142,13 @@ public class FederationUserResourceTest {
     void foreignPrincipal() {
         Response first = principal(maryCookie(), "foreign.test", "alice@example.com");
         Response second = principal(maryCookie(), "FOREIGN.test", "Alice@Example.com");
+        Response withPort = principal(maryCookie(), "foreign.test:443", "alice@example.com");
         Response other = principal(maryCookie(), "other.example", "alice@example.com");
 
         assertThat(first.getStatus()).isEqualTo(200);
         String id = userId(first);
         assertThat(userId(second)).isEqualTo(id);
+        assertThat(userId(withPort)).isEqualTo(id);
         assertThat(userId(other)).isNotEqualTo(id);
     }
 
@@ -150,6 +156,7 @@ public class FederationUserResourceTest {
     @DisplayName("A foreign principal needs a foreign domain and an address, and a guest cannot create one")
     void foreignPrincipalRefusals() {
         assertThat(principal(maryCookie(), "imagey.cloud", "alice@example.com").getStatus()).isEqualTo(400);
+        assertThat(principal(maryCookie(), "imagey.cloud:443", "alice@example.com").getStatus()).isEqualTo(400);
         assertThat(principal(maryCookie(), "a/b", "alice@example.com").getStatus()).isEqualTo(400);
         assertThat(principal(maryCookie(), "foreign.test", "alice").getStatus()).isEqualTo(400);
         Response guest = newClient().target(base()).path(path("foreign-principals")).request().header("Origin", OWN)

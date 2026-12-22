@@ -18,6 +18,8 @@ package cloud.imagey.application.authentication;
 
 import static cloud.imagey.domain.token.TokenService.ONE_HOUR;
 import static jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN;
+import static java.net.URLEncoder.encode;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.io.IOException;
 import java.util.Optional;
@@ -82,7 +84,7 @@ public class RegistrationFilter extends HttpFilter {
         userService.create(user);
         Token authenticationToken = tokenService.generateAuthenticationToken(user, ONE_HOUR);
         response.setHeader("Set-Cookie", tokenService.sessionAuthenticationCookie(authenticationToken));
-        response.sendRedirect("/?email=" + email.address() + "&userId=" + userId.id());
+        response.sendRedirect("/?email=" + encode(email.address(), UTF_8) + "&userId=" + userId.id());
         LOG.info("User registered");
     }
 

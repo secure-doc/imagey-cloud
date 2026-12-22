@@ -35,17 +35,17 @@ public abstract class AbstractRecordConverter {
 
     protected Object instantiate(Type type, Object value) {
         if (value instanceof Map) {
-            return instantiate((Class<?>)type, (Map<String, Object>)value);
+            return instantiate(asClass(type), (Map<String, Object>)value);
         } else if (value instanceof List) {
             return instantiate(type, (List<?>)value);
         } else if (value instanceof String) {
-            return instantiate((Class<?>)type, (String)value);
+            return instantiate(asClass(type), (String)value);
         } else if ((value instanceof String[]) && ((String[])value).length == 1) {
-            return instantiate((Class<?>)type, ((String[])value)[0]);
+            return instantiate(asClass(type), ((String[])value)[0]);
         } else if (value instanceof Number) {
-            return instantiate((Class<?>)type, (Number)value);
+            return instantiate(asClass(type), (Number)value);
         } else if (value instanceof Boolean) {
-            return instantiate((Class<?>)type, (Boolean)value);
+            return instantiate(asClass(type), (Boolean)value);
         } else if (value == null) {
             return null;
         } else {
@@ -53,7 +53,26 @@ public abstract class AbstractRecordConverter {
         }
     }
 
+    private static Class<?> asClass(Type type) {
+        if (type instanceof Class<?> clazz) {
+            return clazz;
+        }
+        throw unexpectedValue();
+    }
+
+    private static void requireRecord(Class<?> type) {
+        if (!type.isRecord()) {
+            throw unexpectedValue();
+        }
+    }
+
+    // The values come from a request, so one of another type is the client's mistake (400), not ours (500)
+    private static ValidationException unexpectedValue() {
+        return new ValidationException("A value does not have the expected type.");
+    }
+
     protected Object instantiate(Class<?> type, Map<String, Object> value) {
+        requireRecord(type);
         RecordComponent[] recordComponents = type.getRecordComponents();
         if (recordComponents.length == 1 && recordComponents[0].getType().equals(String.class)) {
             return instantiate(type, JsonbBuilder.create().toJson(value));
@@ -79,7 +98,7 @@ public abstract class AbstractRecordConverter {
 
     protected Object instantiate(Type type, List<?> value) {
         if (!(type instanceof ParameterizedType)) {
-            throw new IllegalArgumentException("Unsupported type " + type);
+            throw unexpectedValue();
         }
         ParameterizedType parameterizedType = (ParameterizedType)type;
         List<Object> list = new ArrayList<>();
@@ -90,6 +109,7 @@ public abstract class AbstractRecordConverter {
     }
 
     protected Object instantiate(Class<?> type, Number value) {
+        requireRecord(type);
         Class<?> targetType = type.getRecordComponents()[0].getType();
         Class<?> instantiationType = targetType;
         if (targetType.isPrimitive()) {
@@ -140,7 +160,12 @@ public abstract class AbstractRecordConverter {
             if (e.getCause() instanceof ValidationException invalid) {
                 throw invalid;
             }
+            if (e.getCause() instanceof IllegalArgumentException) {
+                throw unexpectedValue();
+            }
             throw new IllegalStateException(e);
+        } catch (NoSuchMethodException e) {
+            throw unexpectedValue();
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }

@@ -50,6 +50,21 @@ class VapidKeysTest {
     }
 
     @Test
+    @DisplayName("Disabled when the keys are no pair, or the public key is no point of the curve")
+    void disabledOnKeysThatDoNotMatch() throws Exception {
+        KeyPair pair = EcKeys.generate();
+        String privateKey = Base64Url.encode(((ECPrivateKey) pair.getPrivate()).getS().toByteArray());
+        byte[] point = EcKeys.encodePoint((ECPublicKey) pair.getPublic());
+        String publicKey = Base64Url.encode(point);
+        String otherPublicKey = Base64Url.encode(EcKeys.encodePoint((ECPublicKey) EcKeys.generate().getPublic()));
+        point[point.length - 1] ^= 1;
+
+        assertThat(keys(Optional.of(otherPublicKey), Optional.of(privateKey)).isEnabled()).isFalse();
+        assertThat(keys(Optional.of(Base64Url.encode(point)), Optional.of(privateKey)).isEnabled()).isFalse();
+        assertThat(keys(Optional.of(publicKey), Optional.of("AA")).isEnabled()).isFalse();
+    }
+
+    @Test
     @DisplayName("Enabled with a matching key pair, and exposes the raw public key and configured subject")
     void enabledWithValidKeyPair() throws Exception {
         KeyPair pair = EcKeys.generate();

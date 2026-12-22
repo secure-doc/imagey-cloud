@@ -89,7 +89,7 @@ export async function registerUser(
   await page.goto("/");
   await page.getByPlaceholder("email@imagey.cloud").fill(email);
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
-  await expect(page.getByText(/verification link/)).toBeVisible();
+  await expect(page.getByText(/mail with a link/)).toBeVisible();
 
   const link = await waitForMailLink(
     email,
@@ -190,18 +190,38 @@ export async function uploadImage(
   await uploadImageHere(page, imageName);
 }
 
+// Opens the folder `name` that the open folder contains. Waits until the app has left the open
+// one: its menu stays usable for a moment, and a test that is faster would use that one.
+export async function openFolder(page: Page, name: string): Promise<void> {
+  const folder = page.getByAltText(name, { exact: true });
+  await folder.click({ force: true });
+  await expect(folder).toHaveCount(0);
+}
+
+// Goes back from the folder `name` to the one that contains it.
+export async function leaveFolder(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "back-button" }).click();
+  await expect(page.getByAltText(name, { exact: true })).toBeVisible();
+}
+
+// Chooses an entry of the menu with which something is added to the open folder.
+export async function chooseFromAddMenu(
+  page: Page,
+  entry: "Upload Document" | "Create Folder" | "Share folder",
+): Promise<void> {
+  // Until the folder is loaded the button has no menu.
+  await expect(page.locator("text='Upload Document'")).toBeAttached();
+  await page.locator("*[aria-label='add-menu']").click();
+  await page.getByText(entry, { exact: true }).click();
+}
+
 // Uploads into the folder that is currently open on the images page.
 export async function uploadImageHere(
   page: Page,
   imageName: string,
 ): Promise<void> {
-  const addMenuButton = page.locator("*[aria-label='add-menu']");
-  await expect(addMenuButton).toBeVisible();
-  // Until the folder is loaded the button has no menu.
-  await expect(page.locator("text='Upload Document'")).toBeAttached();
-  await addMenuButton.click();
   const fileChooserPromise = page.waitForEvent("filechooser");
-  await page.locator("text='Upload Document'").click();
+  await chooseFromAddMenu(page, "Upload Document");
   const fileChooser = await fileChooserPromise;
   await fileChooser.setFiles(imagePath(imageName));
   await expect(page.getByAltText(imageName)).toBeVisible({ timeout: 30_000 });
@@ -210,12 +230,8 @@ export async function uploadImageHere(
 // Uploads a file that is not an image into the folder that is open on the images page. The file
 // chooser accepts images only, but setFiles does not look at that.
 export async function uploadFileHere(page: Page, name: string): Promise<void> {
-  const addMenuButton = page.locator("*[aria-label='add-menu']");
-  await expect(addMenuButton).toBeVisible();
-  await expect(page.locator("text='Upload Document'")).toBeAttached();
-  await addMenuButton.click();
   const fileChooserPromise = page.waitForEvent("filechooser");
-  await page.locator("text='Upload Document'").click();
+  await chooseFromAddMenu(page, "Upload Document");
   const fileChooser = await fileChooserPromise;
   await fileChooser.setFiles(assetPath(name));
   await expect(page.getByLabel(name)).toBeVisible({ timeout: 30_000 });
@@ -295,6 +311,10 @@ export async function inviteNewUser(
   await openChats(device.page);
   if (inviterOnChats) {
     await openChats(inviter.page);
+    // The inviter's client adds the contact only while the chat list is open, so stay until it has.
+    await expect(
+      inviter.page.getByText(name, { exact: true }).first(),
+    ).toBeVisible();
   } else {
     // The chat list creates the chat of an accepted request (ADR 0015), so the inviter has to
     // stay away from it for the invitee to be first.
@@ -333,10 +353,7 @@ export async function sendMessage(page: Page, text: string): Promise<void> {
 }
 
 export async function createFolder(page: Page, name: string): Promise<void> {
-  const addMenuButton = page.locator("*[aria-label='add-menu']");
-  await expect(page.locator("text='Upload Document'")).toBeAttached();
-  await addMenuButton.click();
-  await page.locator("text='Create Folder'").click();
+  await chooseFromAddMenu(page, "Create Folder");
   await page.getByRole("textbox").fill(name);
   await page.getByRole("button", { name: "Create" }).click();
   await expect(page.getByAltText(name)).toBeVisible();

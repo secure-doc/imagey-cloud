@@ -287,7 +287,9 @@ async function resolve(response: Response): Promise<Response> {
         ? Promise.reject(ResponseError.FORBIDDEN)
         : response.status === 404
           ? Promise.reject(ResponseError.NOT_FOUND)
-          : response.status === 503
-            ? Promise.reject(ResponseError.SERVICE_UNAVAILABLE)
-            : Promise.reject(ResponseError.UNKNOWN);
+          : response.status === 429
+            ? Promise.reject(ResponseError.TOO_MANY_REQUESTS)
+            : response.status === 503
+              ? Promise.reject(ResponseError.SERVICE_UNAVAILABLE)
+              : Promise.reject(ResponseError.UNKNOWN);
 }

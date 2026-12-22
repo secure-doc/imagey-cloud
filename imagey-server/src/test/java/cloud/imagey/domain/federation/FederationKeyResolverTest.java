@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -60,6 +61,7 @@ class FederationKeyResolverTest {
     private final FakeFetcher fetcher = new FakeFetcher();
     private FederationSigningKey ownKey;
     private FederationKeyResolver resolver;
+    private final AtomicInteger clients = new AtomicInteger();
 
     @BeforeEach
     void setUp() {
@@ -67,13 +69,18 @@ class FederationKeyResolverTest {
         resolver = resolver(true);
     }
 
+    // Every call comes from another client, so that only the limits of all clients together apply
+    private Optional<ECKey> resolve(String domain, String kid) {
+        return resolver.resolve(domain, kid, "client-" + clients.incrementAndGet());
+    }
+
     @Test
     @DisplayName("The first call fetches, the second comes from the cache")
     void cached() {
         ECKey key = fetcher.publish(DOMAIN);
 
-        assertThat(resolver.resolve(DOMAIN, key.getKeyID())).hasValue(key);
-        assertThat(resolver.resolve(DOMAIN, key.getKeyID())).hasValue(key);
+        assertThat(resolve(DOMAIN, key.getKeyID())).hasValue(key);
+        assertThat(resolve(DOMAIN, key.getKeyID())).hasValue(key);
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(1);
     }
 
@@ -82,10 +89,10 @@ class FederationKeyResolverTest {
     void domains() {
         ECKey key = fetcher.publish(DOMAIN);
 
-        assertThat(resolver.resolve("B.Example", key.getKeyID())).hasValue(key);
-        assertThat(resolver.resolve("127.0.0.1", key.getKeyID())).isEmpty();
-        assertThat(resolver.resolve(null, key.getKeyID())).isEmpty();
-        assertThat(resolver.resolve(DOMAIN, null)).isEmpty();
+        assertThat(resolve("B.Example", key.getKeyID())).hasValue(key);
+        assertThat(resolve("127.0.0.1", key.getKeyID())).isEmpty();
+        assertThat(resolve(null, key.getKeyID())).isEmpty();
+        assertThat(resolve(DOMAIN, null)).isEmpty();
         assertThat(fetcher.calls("127.0.0.1")).isZero();
     }
 
@@ -93,27 +100,27 @@ class FederationKeyResolverTest {
     @DisplayName("A max-age below the floor is raised to it, one above the ceiling is cut to it, none means the ceiling")
     void cacheTimes() {
         ECKey key = fetcher.publish(DOMAIN, Duration.ofSeconds(10));
-        resolver.resolve(DOMAIN, key.getKeyID());
+        resolve(DOMAIN, key.getKeyID());
         clock.advance(Duration.ofSeconds(59));
-        resolver.resolve(DOMAIN, key.getKeyID());
+        resolve(DOMAIN, key.getKeyID());
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(1);
         clock.advance(Duration.ofSeconds(1));
-        resolver.resolve(DOMAIN, key.getKeyID());
+        resolve(DOMAIN, key.getKeyID());
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(2);
 
         fetcher.publish("c.example", Duration.ofDays(1));
-        resolver.resolve("c.example", fetcher.keyId("c.example"));
+        resolve("c.example", fetcher.keyId("c.example"));
         clock.advance(Duration.ofMinutes(59));
-        resolver.resolve("c.example", fetcher.keyId("c.example"));
+        resolve("c.example", fetcher.keyId("c.example"));
         assertThat(fetcher.calls("c.example")).isEqualTo(1);
         clock.advance(Duration.ofMinutes(1));
-        resolver.resolve("c.example", fetcher.keyId("c.example"));
+        resolve("c.example", fetcher.keyId("c.example"));
         assertThat(fetcher.calls("c.example")).isEqualTo(2);
 
         fetcher.publish("d.example", null);
-        resolver.resolve("d.example", fetcher.keyId("d.example"));
+        resolve("d.example", fetcher.keyId("d.example"));
         clock.advance(Duration.ofMinutes(59));
-        resolver.resolve("d.example", fetcher.keyId("d.example"));
+        resolve("d.example", fetcher.keyId("d.example"));
         assertThat(fetcher.calls("d.example")).isEqualTo(1);
     }
 
@@ -122,14 +129,14 @@ class FederationKeyResolverTest {
     void negativeCache() {
         fetcher.fail(DOMAIN, Failure.UNREACHABLE);
 
-        assertThat(resolver.resolve(DOMAIN, "k")).isEmpty();
+        assertThat(resolve(DOMAIN, "k")).isEmpty();
         clock.advance(Duration.ofSeconds(29));
-        assertThat(resolver.resolve(DOMAIN, "k")).isEmpty();
+        assertThat(resolve(DOMAIN, "k")).isEmpty();
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(1);
 
         ECKey key = fetcher.publish(DOMAIN);
         clock.advance(Duration.ofSeconds(1));
-        assertThat(resolver.resolve(DOMAIN, key.getKeyID())).hasValue(key);
+        assertThat(resolve(DOMAIN, key.getKeyID())).hasValue(key);
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(2);
     }
 
@@ -138,10 +145,10 @@ class FederationKeyResolverTest {
     void overloadedIsNotCached() {
         fetcher.fail(DOMAIN, Failure.OVERLOADED);
 
-        assertThat(resolver.resolve(DOMAIN, "k")).isEmpty();
+        assertThat(resolve(DOMAIN, "k")).isEmpty();
         ECKey key = fetcher.publish(DOMAIN);
 
-        assertThat(resolver.resolve(DOMAIN, key.getKeyID())).hasValue(key);
+        assertThat(resolve(DOMAIN, key.getKeyID())).hasValue(key);
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(2);
     }
 
@@ -149,19 +156,19 @@ class FederationKeyResolverTest {
     @DisplayName("An unknown key id causes one refetch per cooldown, not one per call")
     void refetchOnUnknownKey() {
         ECKey first = fetcher.publish(DOMAIN);
-        resolver.resolve(DOMAIN, first.getKeyID());
+        resolve(DOMAIN, first.getKeyID());
         ECKey rotated = fetcher.publish(DOMAIN);
 
-        assertThat(resolver.resolve(DOMAIN, rotated.getKeyID())).isEmpty();
+        assertThat(resolve(DOMAIN, rotated.getKeyID())).isEmpty();
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(1);
 
         clock.advance(Duration.ofSeconds(60));
-        assertThat(resolver.resolve(DOMAIN, rotated.getKeyID())).hasValue(rotated);
+        assertThat(resolve(DOMAIN, rotated.getKeyID())).hasValue(rotated);
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(2);
 
-        assertThat(resolver.resolve(DOMAIN, "unknown")).isEmpty();
+        assertThat(resolve(DOMAIN, "unknown")).isEmpty();
         clock.advance(Duration.ofSeconds(30));
-        assertThat(resolver.resolve(DOMAIN, "another")).isEmpty();
+        assertThat(resolve(DOMAIN, "another")).isEmpty();
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(2);
     }
 
@@ -170,9 +177,9 @@ class FederationKeyResolverTest {
     void unknownKeyOfAFailedDomain() {
         fetcher.fail(DOMAIN, Failure.BAD_RESPONSE);
 
-        resolver.resolve(DOMAIN, "a");
+        resolve(DOMAIN, "a");
         clock.advance(Duration.ofSeconds(20));
-        resolver.resolve(DOMAIN, "b");
+        resolve(DOMAIN, "b");
 
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(1);
     }
@@ -182,35 +189,51 @@ class FederationKeyResolverTest {
     void newDomainLimit() {
         for (int i = 0; i < 30; i++) {
             fetcher.publish("d" + i + ".example");
-            resolver.resolve("d" + i + ".example", fetcher.keyId("d" + i + ".example"));
+            resolve("d" + i + ".example", fetcher.keyId("d" + i + ".example"));
         }
         ECKey late = fetcher.publish("late.example");
 
-        assertThat(resolver.resolve("late.example", late.getKeyID())).isEmpty();
+        assertThat(resolve("late.example", late.getKeyID())).isEmpty();
         assertThat(fetcher.calls("late.example")).isZero();
         // a refusal is not remembered: it neither blocks the domain after the minute nor takes a place in the cache
         clock.advance(Duration.ofSeconds(59));
-        assertThat(resolver.resolve("late.example", late.getKeyID())).isEmpty();
+        assertThat(resolve("late.example", late.getKeyID())).isEmpty();
         assertThat(fetcher.calls("late.example")).isZero();
 
         clock.advance(Duration.ofSeconds(1));
-        assertThat(resolver.resolve("late.example", late.getKeyID())).hasValue(late);
+        assertThat(resolve("late.example", late.getKeyID())).hasValue(late);
+    }
+
+    @Test
+    @DisplayName("One client can use up only its own part of the new domains, so that others still reach a new partner")
+    void newDomainLimitPerClient() {
+        for (int i = 0; i < 30; i++) {
+            fetcher.fail("made-up-" + i + ".example", Failure.UNREACHABLE);
+            resolver.resolve("made-up-" + i + ".example", "k", "attacker");
+        }
+        ECKey partner = fetcher.publish("partner.example");
+
+        assertThat(resolver.resolve("partner.example", partner.getKeyID(), "attacker")).isEmpty();
+        assertThat(resolver.resolve("partner.example", partner.getKeyID(), "somebody-else")).hasValue(partner);
+        assertThat(resolver.resolve("partner.example", partner.getKeyID(), "attacker")).hasValue(partner);
+        assertThat(fetcher.calls("made-up-4.example")).isEqualTo(1);
+        assertThat(fetcher.calls("made-up-5.example")).isZero();
     }
 
     @Test
     @DisplayName("A domain that has answered before is not a new one: its refresh is not limited")
     void knownDomainsAreNotLimited() {
         ECKey key = fetcher.publish(DOMAIN);
-        resolver.resolve(DOMAIN, key.getKeyID());
+        resolve(DOMAIN, key.getKeyID());
         clock.advance(Duration.ofMinutes(59));
         for (int i = 0; i < 30; i++) {
             fetcher.publish("d" + i + ".example");
-            resolver.resolve("d" + i + ".example", fetcher.keyId("d" + i + ".example"));
+            resolve("d" + i + ".example", fetcher.keyId("d" + i + ".example"));
         }
 
         clock.advance(Duration.ofMinutes(1));
 
-        assertThat(resolver.resolve(DOMAIN, key.getKeyID())).hasValue(key);
+        assertThat(resolve(DOMAIN, key.getKeyID())).hasValue(key);
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(2);
     }
 
@@ -219,11 +242,11 @@ class FederationKeyResolverTest {
     void failedDomainsAreNotExempt() {
         for (int i = 0; i < 30; i++) {
             fetcher.fail("f" + i + ".example", Failure.UNREACHABLE);
-            resolver.resolve("f" + i + ".example", "k");
+            resolve("f" + i + ".example", "k");
         }
         clock.advance(Duration.ofSeconds(30));
 
-        assertThat(resolver.resolve("f0.example", "k")).isEmpty();
+        assertThat(resolve("f0.example", "k")).isEmpty();
         assertThat(fetcher.calls("f0.example")).isEqualTo(1);
     }
 
@@ -231,19 +254,19 @@ class FederationKeyResolverTest {
     @DisplayName("A failed refetch for an unknown key keeps the keys that are known, and starts the cooldown anew")
     void failedRefetchKeepsKnownKeys() {
         ECKey known = fetcher.publish(DOMAIN);
-        resolver.resolve(DOMAIN, known.getKeyID());
+        resolve(DOMAIN, known.getKeyID());
         fetcher.fail(DOMAIN, Failure.UNREACHABLE);
         clock.advance(Duration.ofSeconds(60));
 
-        assertThat(resolver.resolve(DOMAIN, "unknown")).isEmpty();
-        assertThat(resolver.resolve(DOMAIN, known.getKeyID())).hasValue(known);
-        assertThat(resolver.resolve(DOMAIN, "unknown")).isEmpty();
+        assertThat(resolve(DOMAIN, "unknown")).isEmpty();
+        assertThat(resolve(DOMAIN, known.getKeyID())).hasValue(known);
+        assertThat(resolve(DOMAIN, "unknown")).isEmpty();
         assertThat(fetcher.calls(DOMAIN)).isEqualTo(2);
 
         fetcher.fail(DOMAIN, Failure.OVERLOADED);
         clock.advance(Duration.ofSeconds(60));
-        assertThat(resolver.resolve(DOMAIN, "unknown")).isEmpty();
-        assertThat(resolver.resolve(DOMAIN, known.getKeyID())).hasValue(known);
+        assertThat(resolve(DOMAIN, "unknown")).isEmpty();
+        assertThat(resolve(DOMAIN, known.getKeyID())).hasValue(known);
     }
 
     @Test
@@ -256,10 +279,10 @@ class FederationKeyResolverTest {
         ExecutorService executor = Executors.newFixedThreadPool(10);
         try {
             List<Future<Boolean>> results = new ArrayList<>();
-            results.add(executor.submit(() -> resolver.resolve(DOMAIN, key.getKeyID()).isPresent()));
+            results.add(executor.submit(() -> resolve(DOMAIN, key.getKeyID()).isPresent()));
             inside.await();
             for (int i = 0; i < 9; i++) {
-                results.add(executor.submit(() -> resolver.resolve(DOMAIN, key.getKeyID()).isPresent()));
+                results.add(executor.submit(() -> resolve(DOMAIN, key.getKeyID()).isPresent()));
             }
             // the other nine have either joined the fetch or will find the cache
             Thread.sleep(200);
@@ -278,8 +301,8 @@ class FederationKeyResolverTest {
     void ownDomain() {
         FederationKeyResolver own = resolver(true);
 
-        assertThat(own.resolve("imagey.cloud", ownKey.keyId())).hasValue(ownKey.publicKey());
-        assertThat(own.resolve("IMAGEY.cloud", "other")).isEmpty();
+        assertThat(own.resolve("imagey.cloud", ownKey.keyId(), "client")).hasValue(ownKey.publicKey());
+        assertThat(own.resolve("IMAGEY.cloud", "other", "client")).isEmpty();
         assertThat(fetcher.calls("imagey.cloud")).isZero();
     }
 
@@ -288,7 +311,7 @@ class FederationKeyResolverTest {
     void disabled() {
         ECKey key = fetcher.publish(DOMAIN);
 
-        assertThat(resolver(false).resolve(DOMAIN, key.getKeyID())).isEmpty();
+        assertThat(resolver(false).resolve(DOMAIN, key.getKeyID(), "client")).isEmpty();
         assertThat(fetcher.calls(DOMAIN)).isZero();
     }
 

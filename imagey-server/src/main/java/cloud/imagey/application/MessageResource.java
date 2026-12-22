@@ -19,29 +19,22 @@ package cloud.imagey.application;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
 import static jakarta.ws.rs.core.MediaType.TEXT_PLAIN;
 import static java.lang.Math.min;
-import static java.util.Collections.emptyList;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Optional.ofNullable;
-import static java.util.concurrent.TimeUnit.SECONDS;
-import static java.util.function.Predicate.not;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Date;
 import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.Queue;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
-import jakarta.ws.rs.BadRequestException;
+import jakarta.validation.ValidationException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HEAD;
@@ -61,7 +54,6 @@ import jakarta.ws.rs.core.UriInfo;
 
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
-import cloud.imagey.domain.contact.Channel;
 import cloud.imagey.domain.contact.Message;
 import cloud.imagey.domain.contact.MessageContent;
 import cloud.imagey.domain.contact.MessageId;
@@ -70,11 +62,27 @@ import cloud.imagey.domain.contact.MessageService;
 import cloud.imagey.domain.document.DocumentId;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserId;
+import cloud.imagey.infrastructure.PayloadTooLargeException;
 
+/**
+ * Accepts and delivers the <em>Messages</em> of a chat or Group (see {@code CONTEXT.md}). Their content is
+ * encrypted by the clients. The server only adds what it has to vouch for: the sender, taken from the session,
+ * and the time (ADR 0021).
+ *
+ * <p>A message is stored once, below the document of the chat in the tree of its owner, and everybody who
+ * reaches that document may read and write there. {@code userId} is therefore the owner of the chat, not the
+ * sender. An invitee may do so even before the document exists, by their <em>Provisional Chat Membership</em>
+ * (ADR 0015).
+ *
+ * <p>Clients fetch new messages with long polling: with {@code Prefer: wait=n} a request without new messages
+ * is answered as soon as one arrives, or after {@code n} seconds (see {@link MessagePolling}).
+ */
 @Path("{userId}/documents/{chatId}/messages")
 @ApplicationScoped
 public class MessageResource {
 
+    // Encrypted and base64-encoded, so about 48 KB of text
+    private static final int MAX_CONTENT_BYTES = 64 * 1024;
     /** Guards against an abusive header rather than any real chat size - see {@code MessageService}. */
     private static final int MAX_NOTIFY_RECIPIENTS = 256;
     /**
@@ -88,11 +96,12 @@ public class MessageResource {
     @Inject
     private MessageRepository messageRepository;
     @Inject
+    private MessagePolling messagePolling;
+    @Inject
     @ConfigProperty(name = "chat.polling.timeout", defaultValue = "30")
     private long pollingTimeoutSeconds;
     @Context
     private SecurityContext securityContext;
-    private Map<Channel, Queue<AsyncResponse>> waitingRequests = new ConcurrentHashMap<>();
 
     @POST
     @RolesAllowed({"owner", "member"})
@@ -101,11 +110,11 @@ public class MessageResource {
     public Response sendMessage(
         @PathParam("userId") User owner,
         @PathParam("chatId") DocumentId chatId,
-        MessageContent messageContent,
+        InputStream body,
         @HeaderParam("Notify") String notify,
         @Context UriInfo uriInfo) throws IOException {
 
-        Message message = messageService.sendMessage(owner, chatId, caller(), messageContent, parseNotify(notify));
+        Message message = messageService.sendMessage(owner, chatId, caller(), read(body), parseNotify(notify));
         return Response.created(uriInfo.getAbsolutePathBuilder().path(message.id().value()).build())
             .entity(new SentMessage(message.id(), message.timestamp()))
             .build();
@@ -146,21 +155,20 @@ public class MessageResource {
 
         long timeout = min(pollingTimeoutSeconds, ofNullable(prefer).map(Prefer::timeout).orElse(0L));
 
-        List<Message> messages = messageRepository.fetchMessages(owner, chatId, Optional.ofNullable(sinceId));
-        if (messages.isEmpty() && timeout > 0) {
-            asyncResponse.setTimeout(timeout, SECONDS);
-            asyncResponse.setTimeoutHandler(ar -> ar.resume(Response.ok(emptyList()).build()));
-
-            Channel channel = new Channel(chatId.id());
-            waitingRequests.computeIfAbsent(channel, c -> new ConcurrentLinkedQueue<>()).add(asyncResponse);
+        if (timeout > 0) {
+            messagePolling.receive(owner, chatId, Optional.ofNullable(sinceId), timeout, asyncResponse);
         } else {
-            asyncResponse.resume(messages);
+            asyncResponse.resume(messageRepository.fetchMessages(owner, chatId, Optional.ofNullable(sinceId)));
         }
     }
 
-    public void onMessageSent(@Observes Message message) {
-        ofNullable(waitingRequests.remove(message.channel())).ifPresent(responses
-            -> responses.stream().filter(not(AsyncResponse::isDone)).forEach(response -> response.resume(List.of(message))));
+    // Reads no more than the limit, whatever length the client declares
+    private static MessageContent read(InputStream body) throws IOException {
+        byte[] content = body.readNBytes(MAX_CONTENT_BYTES + 1);
+        if (content.length > MAX_CONTENT_BYTES) {
+            throw new PayloadTooLargeException("Message refused: too large");
+        }
+        return new MessageContent(new String(content, UTF_8));
     }
 
     private User caller() {
@@ -177,16 +185,16 @@ public class MessageResource {
         // than silently discarded by split's default behaviour.
         String[] parts = notify.split(",", -1);
         if (parts.length > MAX_NOTIFY_RECIPIENTS) {
-            throw new BadRequestException("Notify header names too many recipients");
+            throw new ValidationException("Message refused: Notify header names too many recipients");
         }
         Set<User> recipients = new LinkedHashSet<>();
         for (String part : parts) {
             String trimmed = part.trim();
             if (trimmed.isEmpty()) {
-                throw new BadRequestException("Notify header contains an empty recipient");
+                throw new ValidationException("Message refused: Notify header contains an empty recipient");
             }
             if (!NOTIFY_RECIPIENT.matcher(trimmed).matches()) {
-                throw new BadRequestException("Notify header contains an invalid recipient");
+                throw new ValidationException("Message refused: Notify header contains an invalid recipient");
             }
             recipients.add(new User(new UserId(trimmed)));
         }

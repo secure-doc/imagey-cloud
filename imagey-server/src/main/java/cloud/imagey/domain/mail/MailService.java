@@ -79,14 +79,15 @@ public class MailService {
         } catch (MessagingException e) {
             throw new EmailException(e);
         }
-        LOG.info("Mail sent successfully");
+        LOG.debug("Mail sent");
     }
 
     private Message createMailMessage(Email recipient, EmailTemplate email) throws MessagingException, AddressException {
         Session session = createMailSession();
         Message message = new MimeMessage(session);
         message.setFrom(new InternetAddress(email.sender().address()));
-        message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(recipient.address()));
+        // Not parse(..), which accepts a list of addresses
+        message.setRecipient(Message.RecipientType.TO, new InternetAddress(recipient.address()));
         message.setSubject(email.subject().subject());
         message.setContent(createBody(email));
         return message;

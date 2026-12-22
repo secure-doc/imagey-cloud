@@ -68,7 +68,7 @@ public record PushSubscription(String endpoint, String p256dh, String auth) {
         String host = parseUri(endpoint).getHost();
         boolean allowed = host != null && allowedHosts.stream().anyMatch(pattern -> matches(host, pattern));
         if (!allowed) {
-            throw new ValidationException("Push subscription endpoint host is not allowed: " + host);
+            throw new ValidationException("Push subscription endpoint host is not allowed");
         }
     }
 
@@ -82,15 +82,24 @@ public record PushSubscription(String endpoint, String p256dh, String auth) {
         return host.equals(pattern);
     }
 
+    // The messages end up in the log, and an endpoint is a secret: whoever knows it can address the browser
     private static URI parseUri(String endpoint) {
+        requirePresent("endpoint", endpoint);
         try {
             return new URI(endpoint);
         } catch (URISyntaxException e) {
-            throw new ValidationException("Invalid push subscription endpoint: " + endpoint);
+            throw new ValidationException("Invalid push subscription endpoint");
+        }
+    }
+
+    private static void requirePresent(String name, String value) {
+        if (value == null) {
+            throw new ValidationException("Push subscription without " + name);
         }
     }
 
     private static void requireLength(String name, String base64UrlValue, int expectedBytes) {
+        requirePresent(name, base64UrlValue);
         byte[] decoded;
         try {
             decoded = Base64Url.decode(base64UrlValue);
