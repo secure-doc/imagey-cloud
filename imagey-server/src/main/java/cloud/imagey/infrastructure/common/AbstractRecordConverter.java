@@ -19,6 +19,7 @@ package cloud.imagey.infrastructure.common;
 import static org.apache.commons.lang3.ClassUtils.primitiveToWrapper;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
@@ -28,6 +29,7 @@ import java.util.Map;
 import java.util.function.Function;
 
 import jakarta.json.bind.JsonbBuilder;
+import jakarta.validation.ValidationException;
 
 public abstract class AbstractRecordConverter {
 
@@ -133,6 +135,12 @@ public abstract class AbstractRecordConverter {
             Constructor<T> constructor = type.getDeclaredConstructor(parameterTypes);
             constructor.setAccessible(true);
             return constructor.newInstance(parameters);
+        } catch (InvocationTargetException e) {
+            // A record that rejects its value is the client's mistake (400), not ours (500)
+            if (e.getCause() instanceof ValidationException invalid) {
+                throw invalid;
+            }
+            throw new IllegalStateException(e);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }

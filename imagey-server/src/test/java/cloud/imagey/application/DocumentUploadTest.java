@@ -80,10 +80,19 @@ import cloud.imagey.junit.GreenMail;
 public class DocumentUploadTest {
 
     private static final String BOUNDARY = "----ImageyUploadBoundary";
+    private static final String OWNER_ID = "00000001-0000-4000-8000-000000000001";
+    private static final String MEMBER_ID = "00000002-0000-4000-8000-000000000002";
+    private static final String STRANGER_ID = "00000003-0000-4000-8000-000000000003";
+    private static final String WRITER_ID = "00000004-0000-4000-8000-000000000004";
+    private static final String READER_ID = "00000005-0000-4000-8000-000000000005";
+    private static final String VICTIM_ID = "00000006-0000-4000-8000-000000000006";
+    private static final String SOMEONE_ELSE_ID = "00000007-0000-4000-8000-000000000007";
     private static final String FOLDER_ID = "11111111-1111-1111-1111-111111111111";
     private static final String DOCUMENT_ID = "22222222-2222-2222-2222-222222222222";
     private static final byte[] FOLDER_CONTENT = "folder-now-referencing-the-document".getBytes(UTF_8);
     private static final byte[] DOCUMENT_CONTENT = "the-encrypted-document-metadata".getBytes(UTF_8);
+
+    private static final byte[] VICTIMS_CONTENT = "the-document-of-the-victim".getBytes(UTF_8);
 
     @ConfigurationInject
     private static Meecrowave.Builder config;
@@ -106,7 +115,7 @@ public class DocumentUploadTest {
         }
         data.mkdirs();
 
-        user = new User(new UserId("owner@example.com"));
+        user = new User(new UserId(OWNER_ID));
         userCookie = new Cookie.Builder("token").value(tokenService.generateAuthenticationToken(user, Integer.MAX_VALUE).token()).build();
 
         // The folder the document will be uploaded into has to exist beforehand.
@@ -125,6 +134,44 @@ public class DocumentUploadTest {
         assertThat(response.getStatusInfo().toEnum()).isEqualTo(CREATED);
         assertThat(getDocument(user, FOLDER_ID)).isEqualTo(FOLDER_CONTENT);
         assertThat(getDocument(user, DOCUMENT_ID)).isEqualTo(DOCUMENT_CONTENT);
+    }
+
+    @Test
+    @DisplayName("A document id must not lead into the data of another user")
+    void uploadWithDocumentIdOfAnotherUser() {
+        User victim = persistVictimsDocument();
+        String documentId = "../../" + victim.id().id() + "/documents/" + DOCUMENT_ID;
+
+        Response response = upload(fullBody(
+            jsonPart("metadata", metadataJson(user, FOLDER_ID, documentId, user.id().id(), FOLDER_ID)),
+            binaryPart("folder", FOLDER_CONTENT),
+            binaryPart("document", DOCUMENT_CONTENT)));
+
+        assertThat(getDocument(victim, DOCUMENT_ID)).isEqualTo(VICTIMS_CONTENT);
+        assertThat(response.getStatusInfo().toEnum()).isEqualTo(BAD_REQUEST);
+    }
+
+    @Test
+    @DisplayName("A file name must not lead into the data of another user")
+    void uploadWithFileNameOfAnotherUser() {
+        User victim = persistVictimsDocument();
+
+        Response response = upload(fullBody(
+            jsonPart("metadata", metadataJson(user, FOLDER_ID, DOCUMENT_ID, user.id().id(), FOLDER_ID)),
+            binaryPart("folder", FOLDER_CONTENT),
+            binaryPart("document", DOCUMENT_CONTENT),
+            // The path only resolves once the document has a folder for its files
+            filePart("files", "harmless", "content"),
+            filePart("files", "../../../../" + victim.id().id() + "/documents/" + DOCUMENT_ID + "/metadata.enc", "overwritten")));
+
+        assertThat(getDocument(victim, DOCUMENT_ID)).isEqualTo(VICTIMS_CONTENT);
+        assertThat(response.getStatusInfo().toEnum()).isEqualTo(BAD_REQUEST);
+    }
+
+    private User persistVictimsDocument() {
+        User victim = new User(new UserId(VICTIM_ID));
+        documentRepository.persist(victim, new DocumentId(DOCUMENT_ID), new EncryptedContent(VICTIMS_CONTENT));
+        return victim;
     }
 
     @Test
@@ -314,7 +361,7 @@ public class DocumentUploadTest {
     @DisplayName("A shared key whose issuer is not the folder owner leads to 400")
     void keyIssuerNotFolderOwner() {
         Response response = upload(fullBody(
-            jsonPart("metadata", metadataJson(user, FOLDER_ID, DOCUMENT_ID, "someone-else@example.com", FOLDER_ID)),
+            jsonPart("metadata", metadataJson(user, FOLDER_ID, DOCUMENT_ID, SOMEONE_ELSE_ID, FOLDER_ID)),
             binaryPart("folder", FOLDER_CONTENT),
             binaryPart("document", DOCUMENT_CONTENT)));
 
@@ -336,7 +383,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("A member uploads into someone else's shared folder - document in the member's tree, folder updated in the owner's")
     void memberUploadsIntoSharedFolder() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         documentRepository.create(user, new DocumentId(FOLDER_ID), new EncryptedSharedKey(
             member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
 
@@ -355,7 +402,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("A member attaches a document to the group it belongs to: only the member's own tree is written (F10a)")
     void memberAttachesDocument() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         documentRepository.create(user, new DocumentId(FOLDER_ID), new EncryptedSharedKey(
             member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
         byte[] groupBefore = getDocument(user, FOLDER_ID);
@@ -393,7 +440,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("Attaching needs membership: a stranger gets 403, also for a document that does not exist")
     void strangerCannotAttach() {
-        User stranger = new User(new UserId("stranger@example.com"));
+        User stranger = new User(new UserId(STRANGER_ID));
 
         Response existing = uploadAs(stranger, fullBody(
             jsonPart("metadata", attachJson(DOCUMENT_ID, user.id().id(), FOLDER_ID)),
@@ -410,7 +457,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("Attaching to the settings document of somebody else is refused, though its owner can plant a grant there")
     void cannotAttachToSettingsDocumentOfAnother() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         documentRepository.persist(user, new DocumentId(user.id().id()), new EncryptedContent("settings".getBytes(UTF_8)));
         documentRepository.create(user, new DocumentId(user.id().id()), new EncryptedSharedKey(
             member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
@@ -449,7 +496,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("A user who is neither owner nor folder member cannot upload and gets 403")
     void nonMemberCannotUpload() {
-        User stranger = new User(new UserId("stranger@example.com"));
+        User stranger = new User(new UserId(STRANGER_ID));
 
         Response response = uploadAs(stranger, fullBody(
             jsonPart("metadata", metadataJson(user, FOLDER_ID, DOCUMENT_ID, user.id().id(), FOLDER_ID)),
@@ -463,7 +510,7 @@ public class DocumentUploadTest {
     @DisplayName("A member cannot upload into a document the owner has not opened for contributions - 403, content unchanged")
     void memberCannotUploadWithoutContributionsMarker() {
         // Covers chats, groups and shared images alike: they are plain documents the members hold a key for.
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         documentRepository.create(user, new DocumentId(FOLDER_ID), new EncryptedSharedKey(
             member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
 
@@ -480,7 +527,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("A stranger uploading into a folder that does not exist gets 403, not 404 - no existence oracle")
     void strangerUploadingIntoMissingFolder() {
-        User stranger = new User(new UserId("stranger@example.com"));
+        User stranger = new User(new UserId(STRANGER_ID));
         String unknownFolder = "00000000-0000-0000-0000-000000000000";
 
         Response response = uploadAs(stranger, fullBody(
@@ -494,7 +541,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("Only the owner opens a document for contributions - a member's PUT is refused")
     void memberCannotOpenContributions() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         documentRepository.create(user, new DocumentId(FOLDER_ID), new EncryptedSharedKey(
             member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
 
@@ -509,7 +556,7 @@ public class DocumentUploadTest {
     @DisplayName("Opening a document that does not exist for contributions leads to 404")
     void openingMissingDocument() {
         Response response = contributions(
-            user, user, "00000000-0000-0000-0000-000000000000", new User(new UserId("member@example.com")), "PUT");
+            user, user, "00000000-0000-0000-0000-000000000000", new User(new UserId(MEMBER_ID)), "PUT");
 
         assertThat(response.getStatusInfo().toEnum()).isEqualTo(NOT_FOUND);
     }
@@ -517,7 +564,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("Closing a folder stops new contributions; contributions already made stay readable")
     void closingStopsNewContributions() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         documentRepository.create(user, new DocumentId(FOLDER_ID), new EncryptedSharedKey(
             member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
         assertThat(contributions(user, user, FOLDER_ID, member, "PUT").getStatus()).isEqualTo(204);
@@ -542,7 +589,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("A member with the right on the shared folder uploads into a subfolder below it - no marker on the subfolder")
     void memberUploadsIntoSubfolderViaAccessPath() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         String subfolderId = "44444444-4444-4444-4444-444444444444";
         documentRepository.create(user, new DocumentId(FOLDER_ID), new EncryptedSharedKey(
             member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
@@ -572,8 +619,8 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("The right is per recipient: one with a read-only share is refused although another may contribute")
     void readOnlyRecipientCannotUpload() {
-        User writer = new User(new UserId("writer@example.com"));
-        User reader = new User(new UserId("reader@example.com"));
+        User writer = new User(new UserId(WRITER_ID));
+        User reader = new User(new UserId(READER_ID));
         for (User recipient: List.of(writer, reader)) {
             documentRepository.create(user, new DocumentId(FOLDER_ID), new EncryptedSharedKey(
                 recipient, new Kid(recipient.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
@@ -596,7 +643,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("A right is only given to somebody the folder is shared with - otherwise 409")
     void rightNeedsAGrant() {
-        User stranger = new User(new UserId("stranger@example.com"));
+        User stranger = new User(new UserId(STRANGER_ID));
 
         Response response = contributions(user, user, FOLDER_ID, stranger, "PUT");
 
@@ -607,7 +654,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("The owner writes into a subfolder a member created in the member's own tree, without any marker")
     void ownerWritesIntoContributorsSubfolder() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         String subfolderId = "55555555-5555-5555-5555-555555555555";
         // The member's folder below the owner's: a key issued by the owner, wrapped for the folder.
         documentRepository.persist(member, new DocumentId(subfolderId),
@@ -631,7 +678,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("A read-only share deeper down does not hide the right on the shared folder above it")
     void rightAboveIsNotHiddenByShareBelow() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         String subfolderId = "66666666-6666-6666-6666-666666666666";
         documentRepository.create(user, new DocumentId(FOLDER_ID), new EncryptedSharedKey(
             member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
@@ -661,7 +708,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("The caller's own settings document is no terminus for writing - a direct grant slot is not a folder of his tree")
     void settingsDocumentIsNoTerminusForWriting() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
         documentRepository.create(user, new DocumentId(FOLDER_ID), new EncryptedSharedKey(
             member, new Kid(member.id().id()), new EncryptedSymmetricKey("d3JhcHBlZA==")));
         // The direct grant's slot is also the link to the member's own settings document.
@@ -678,7 +725,7 @@ public class DocumentUploadTest {
     @Test
     @DisplayName("Taking away a right that was never given is fine - the answer is the same")
     void takingAwayAMissingRight() {
-        User member = new User(new UserId("member@example.com"));
+        User member = new User(new UserId(MEMBER_ID));
 
         assertThat(contributions(user, user, FOLDER_ID, member, "DELETE").getStatus()).isEqualTo(204);
     }

@@ -71,6 +71,11 @@ import cloud.imagey.domain.user.UserId;
 @MonoMeecrowaveConfig
 public class ChallengeResourceTest {
 
+    // Not the ids of the fixture users: this test writes and deletes their data itself
+    private static final String MARY_ID = "00000021-0000-4000-8000-000000000021";
+    private static final String JOE_ID = "00000022-0000-4000-8000-000000000022";
+    private static final String UNKNOWN_ID = "00000023-0000-4000-8000-000000000023";
+
     @ConfigurationInject
     private static Meecrowave.Builder config;
 
@@ -105,12 +110,12 @@ public class ChallengeResourceTest {
             root.mkdirs();
         }
 
-        File joesData = new File(root, "joe@imagey.cloud");
+        File joesData = new File(root, JOE_ID);
         if (joesData.exists()) {
             forceDelete(joesData);
         }
 
-        File marysData = new File(root, "mary@imagey.cloud");
+        File marysData = new File(root, MARY_ID);
         if (!marysData.exists()) {
             marysData.mkdirs();
         }
@@ -147,7 +152,7 @@ public class ChallengeResourceTest {
     void createChallengeUnknownUser() {
         try (Response response = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/unknown@imagey.cloud/devices/known-device/challenges")
+            .path("users/" + UNKNOWN_ID + "/devices/known-device/challenges")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(""))) {
@@ -160,7 +165,7 @@ public class ChallengeResourceTest {
     void createChallengeUnknownDevice() {
         try (Response response = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/unknown-device/challenges")
+            .path("users/" + MARY_ID + "/devices/unknown-device/challenges")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(""))) {
@@ -173,7 +178,7 @@ public class ChallengeResourceTest {
     void verifyChallengeUnknownUser() {
         try (Response response = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/unknown@imagey.cloud/devices/known-device/authentications")
+            .path("users/" + UNKNOWN_ID + "/devices/known-device/authentications")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(new ChallengeSignature("invalid-signature")))) {
@@ -186,7 +191,7 @@ public class ChallengeResourceTest {
     void verifyChallengeUnknownDevice() {
         try (Response response = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/unknown-device/authentications")
+            .path("users/" + MARY_ID + "/devices/unknown-device/authentications")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(new ChallengeSignature("invalid-signature")))) {
@@ -199,7 +204,7 @@ public class ChallengeResourceTest {
     void verifyChallengeWithoutChallenge() {
         try (Response response = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/authentications")
+            .path("users/" + MARY_ID + "/devices/known-device/authentications")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(new ChallengeSignature("invalid-signature")))) {
@@ -212,7 +217,7 @@ public class ChallengeResourceTest {
     void verifyChallengeInvalidSignature() {
         try (Response createResponse = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/challenges")
+            .path("users/" + MARY_ID + "/devices/known-device/challenges")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(""))) {
@@ -221,7 +226,7 @@ public class ChallengeResourceTest {
 
         try (Response response = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/authentications")
+            .path("users/" + MARY_ID + "/devices/known-device/authentications")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(new ChallengeSignature("aW52YWxpZC1zaWduYXR1cmU=")))) {
@@ -235,7 +240,7 @@ public class ChallengeResourceTest {
         ChallengeResponse challenge;
         try (Response createResponse = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/challenges")
+            .path("users/" + MARY_ID + "/devices/known-device/challenges")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(""))) {
@@ -272,7 +277,7 @@ public class ChallengeResourceTest {
 
         try (Response verifyResponse = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/authentications")
+            .path("users/" + MARY_ID + "/devices/known-device/authentications")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(new ChallengeSignature(signatureBase64)))) {
@@ -288,7 +293,7 @@ public class ChallengeResourceTest {
             ChallengeResponse challenge;
             try (Response createResponse = newClient()
                 .target("http://localhost:" + config.getHttpPort())
-                .path("users/mary@imagey.cloud/devices/known-device/challenges")
+                .path("users/" + MARY_ID + "/devices/known-device/challenges")
                 .request()
                 .header("Origin", "https://secure-doc.store")
                 .post(json(""))) {
@@ -319,7 +324,7 @@ public class ChallengeResourceTest {
 
             try (Response verifyResponse = newClient()
                 .target("http://localhost:" + config.getHttpPort())
-                .path("users/mary@imagey.cloud/devices/known-device/authentications")
+                .path("users/" + MARY_ID + "/devices/known-device/authentications")
                 .request()
                 .header("Origin", "https://secure-doc.store")
                 .post(json(new ChallengeSignature(signatureBase64)))) {
@@ -336,7 +341,7 @@ public class ChallengeResourceTest {
         ChallengeResponse challenge;
         try (Response createResponse = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/challenges")
+            .path("users/" + MARY_ID + "/devices/known-device/challenges")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(""))) {
@@ -373,7 +378,7 @@ public class ChallengeResourceTest {
 
         try (Response verifyResponse = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/authentications")
+            .path("users/" + MARY_ID + "/devices/known-device/authentications")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(new ChallengeSignature(signatureBase64)))) {
@@ -393,7 +398,7 @@ public class ChallengeResourceTest {
         ChallengeResponse challenge;
         try (Response createResponse = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/challenges")
+            .path("users/" + MARY_ID + "/devices/known-device/challenges")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(""))) {
@@ -430,7 +435,7 @@ public class ChallengeResourceTest {
 
         try (Response verifyResponse = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/authentications")
+            .path("users/" + MARY_ID + "/devices/known-device/authentications")
             .queryParam("trusted", true)
             .request()
             .header("Origin", "https://secure-doc.store")
@@ -444,10 +449,10 @@ public class ChallengeResourceTest {
     @Test
     @DisplayName("Re-binding keeps the trusted state of the current session")
     void rebindKeepsTrustedStateOfCurrentSession() throws Exception {
-        User mary = new User(new UserId("mary@imagey.cloud"));
+        User mary = new User(new UserId(MARY_ID));
         Cookie trusted = sessionCookie(mary, true);
         Cookie untrusted = sessionCookie(mary, false);
-        Cookie foreign = sessionCookie(new User(new UserId("joe@imagey.cloud")), true);
+        Cookie foreign = sessionCookie(new User(new UserId(JOE_ID)), true);
 
         assertThat(rebind(trusted)).contains("Max-Age=2592000");
         assertThat(rebind(untrusted)).doesNotContain("Max-Age");
@@ -465,7 +470,7 @@ public class ChallengeResourceTest {
         String signature = signChallenge();
         Invocation.Builder request = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/authentications")
+            .path("users/" + MARY_ID + "/devices/known-device/authentications")
             .queryParam("rebind", true)
             .request()
             .header("Origin", "https://secure-doc.store");
@@ -486,7 +491,7 @@ public class ChallengeResourceTest {
         ChallengeResponse challenge;
         try (Response createResponse = newClient()
             .target("http://localhost:" + config.getHttpPort())
-            .path("users/mary@imagey.cloud/devices/known-device/challenges")
+            .path("users/" + MARY_ID + "/devices/known-device/challenges")
             .request()
             .header("Origin", "https://secure-doc.store")
             .post(json(""))) {

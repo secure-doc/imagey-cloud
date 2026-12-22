@@ -16,6 +16,8 @@
  */
 package cloud.imagey.infrastructure.common;
 
+import static cloud.imagey.infrastructure.common.StorageKeys.requireNoTraversal;
+
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
@@ -55,20 +57,20 @@ public class AbstractFileRepository {
      * on domain types (see {@code ArchitectureTest#noCycles}).
      */
     protected String getUserPrefix(String userId) {
-        return userId;
+        return StorageKeys.requireSegment(userId, "user id");
     }
 
     protected boolean exists(String key) {
-        return blobStore.exists(key);
+        return blobStore.exists(requireNoTraversal(key));
     }
 
     protected Optional<byte[]> find(String key) {
-        return blobStore.get(key).map(StoredObject::content);
+        return get(key).map(StoredObject::content);
     }
 
     /** The content together with its backend-native version, for a caller that needs both from one read. */
     protected Optional<StoredObject> get(String key) {
-        return blobStore.get(key);
+        return blobStore.get(requireNoTraversal(key));
     }
 
     protected Optional<String> findString(String key) {
@@ -80,7 +82,7 @@ public class AbstractFileRepository {
     }
 
     protected void put(String key, byte[] content) {
-        blobStore.put(key, content);
+        blobStore.put(requireNoTraversal(key), content);
     }
 
     protected void put(String key, String content) {
@@ -89,7 +91,7 @@ public class AbstractFileRepository {
 
     /** Raw create-only write; the caller decides how to react to {@code false} (the key already existed). */
     protected boolean putIfAbsent(String key, byte[] content) {
-        return blobStore.putIfAbsent(key, content);
+        return blobStore.putIfAbsent(requireNoTraversal(key), content);
     }
 
     /**
@@ -110,16 +112,16 @@ public class AbstractFileRepository {
      * @return {@code true} if the write happened, {@code false} on a version mismatch (nothing written)
      */
     protected boolean putIfVersionMatches(String key, byte[] content, String expectedVersion) {
-        return blobStore.putIfVersionMatches(key, content, expectedVersion);
+        return blobStore.putIfVersionMatches(requireNoTraversal(key), content, expectedVersion);
     }
 
     /** Lists the keys and one-level-deeper prefixes directly under {@code prefix}. */
     protected ListResult list(String prefix) {
-        return blobStore.list(prefix.isEmpty() ? "" : prefix + DELIMITER, DELIMITER);
+        return blobStore.list(prefix.isEmpty() ? "" : requireNoTraversal(prefix) + DELIMITER, DELIMITER);
     }
 
     /** Removes {@code key}, if it exists. A no-op if it does not. */
     protected void delete(String key) {
-        blobStore.delete(key);
+        blobStore.delete(requireNoTraversal(key));
     }
 }

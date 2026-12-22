@@ -59,6 +59,16 @@ import cloud.imagey.domain.user.DeviceRepository;
 import cloud.imagey.domain.user.EncryptedDeviceInfo;
 import cloud.imagey.domain.user.User;
 
+/**
+ * Manages the <em>Devices</em> of a user (see {@code CONTEXT.md}): registering a device, activating it by
+ * handing it the private main key, and storing what belongs to it (encrypted info, recovery key, push
+ * subscription). Private keys and the info arrive encrypted, so the server cannot read them. The recovery
+ * key does not, but it is of no use without the encrypted private key that only the device itself holds.
+ *
+ * <p>All endpoints require the {@code owner} role, but an emailed link is enough to get that one. Writes
+ * that could damage existing devices therefore also require a session bound to a device (ADR 0018), which
+ * only {@link ChallengeResource} issues.
+ */
 @ApplicationScoped
 @Path("{userId}/devices")
 public class DeviceResource {
@@ -80,11 +90,13 @@ public class DeviceResource {
         return deviceRepository.loadDevices(user);
     }
 
-    // The info is opaque ciphertext to us (ADR 0017), sent as a JSON string. A device's info can
-    // only be stored once the device is registered, otherwise any id would show up as a device.
-    // Who may write it is decided by ADR 0018: a session bound to an activated device, or - the
-    // one write of a freshly registered device, made on the email session - the first info of a
-    // device that is neither activated nor described yet.
+    /**
+     * The info is opaque ciphertext to us (ADR 0017), sent as a JSON string. A device's info can
+     * only be stored once the device is registered, otherwise any id would show up as a device.
+     * Who may write it is decided by ADR 0018: a session bound to an activated device, or - the
+     * one write of a freshly registered device, made on the email session - the first info of a
+     * device that is neither activated nor described yet.
+     */
     @PUT
     @RolesAllowed("owner")
     @Path("{deviceId}/info")
@@ -216,8 +228,10 @@ public class DeviceResource {
         return deviceRepository.loadDeviceRecoveryKey(user, deviceId).orElseThrow(NotFoundException::new);
     }
 
-    // The subscription only matters to the device it belongs to (ADR 0020, same rule as the
-    // recovery key) - a session bound to a different, or no, device may not touch it.
+    /**
+     * The subscription only matters to the device it belongs to (ADR 0020, same rule as the
+     * recovery key) - a session bound to a different, or no, device may not touch it.
+     */
     @PUT
     @RolesAllowed("owner")
     @Path("{deviceId}/push-subscription")

@@ -142,6 +142,12 @@ public class DeviceResourceTest {
     }
 
     @Test
+    @DisplayName("A device id with other characters than letters, digits and hyphens is rejected")
+    public void invalidDeviceId() {
+        assertThat(request("/a.b/recovery-key").get().getStatus()).isEqualTo(BAD_REQUEST.getStatusCode());
+    }
+
+    @Test
     @DisplayName("A session bound to an activated device may rewrite the info of any device")
     public void boundSessionStoresInfo() {
         assertThat(requestBoundTo(FIRST_DEVICE, "/" + FIRST_DEVICE + "/info").put(json("\"Zmlyc3Q=\"")).getStatus())

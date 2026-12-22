@@ -16,6 +16,12 @@
  */
 package cloud.imagey.domain.user;
 
+import static cloud.imagey.infrastructure.common.StorageKeys.requireId;
+
+/** The id of a device, a random UUID that the client generates. */
 public record DeviceId(String id) {
 
+    public DeviceId {
+        requireId(id, "device id");
+    }
 }
