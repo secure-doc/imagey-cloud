@@ -17,12 +17,14 @@
 package cloud.imagey.domain.federation;
 
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 import jakarta.annotation.PostConstruct;
@@ -34,6 +36,7 @@ import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import cloud.imagey.domain.user.DomainName;
+import cloud.imagey.infrastructure.federation.TrustedProxies;
 
 /**
  * Federation settings (ADR 0013). While {@code federation.enabled} is {@code false} (the default)
@@ -45,12 +48,15 @@ import cloud.imagey.domain.user.DomainName;
 @ApplicationScoped
 public class FederationSettings {
 
+    private static final int HTTP_PORT = 80;
+    private static final int HTTPS_PORT = 443;
     private static final String KEY_MAX_AGE = "3600";
     private static final String CACHE_CEILING = "3600";
     private static final String CACHE_MIN = "60";
     private static final String CACHE_NEGATIVE = "30";
     private static final String REFETCH_COOLDOWN = "60";
     private static final String NEW_DOMAINS_PER_MINUTE = "30";
+    private static final String NEW_DOMAINS_PER_MINUTE_AND_CLIENT = "5";
     private static final String SESSIONS_PER_MINUTE = "30";
     private static final String GUEST_SESSION_TTL = "PT15M";
     private static final String GUEST_MAX_UPLOAD_BYTES = "26214400";
@@ -85,6 +91,11 @@ public class FederationSettings {
     @ConfigProperty(name = "federation.key-fetch.new-domains-per-minute", defaultValue = NEW_DOMAINS_PER_MINUTE)
     private int newDomainsPerMinute = Integer.parseInt(NEW_DOMAINS_PER_MINUTE);
 
+    // Of these, the most that one client address may cause
+    @Inject
+    @ConfigProperty(name = "federation.key-fetch.new-domains-per-minute-and-client", defaultValue = NEW_DOMAINS_PER_MINUTE_AND_CLIENT)
+    private int newDomainsPerMinuteAndClient = Integer.parseInt(NEW_DOMAINS_PER_MINUTE_AND_CLIENT);
+
     // The most POST /users/federation/sessions per minute and client address
     @Inject
     @ConfigProperty(name = "federation.sessions.per-minute", defaultValue = SESSIONS_PER_MINUTE)
@@ -111,6 +122,7 @@ public class FederationSettings {
     @Inject
     @ConfigProperty(name = "federation.trusted-proxies", defaultValue = "")
     private String trustedProxies = "";
+    private TrustedProxies proxies = new TrustedProxies(List.of());
 
     @Inject
     @ConfigProperty(name = "secure-doc.urls")
@@ -163,6 +175,11 @@ public class FederationSettings {
         return newDomainsPerMinute;
     }
 
+    /** The most of these fetches that one client address may cause, so that it cannot use up the budget. */
+    public int newDomainsPerMinuteAndClient() {
+        return newDomainsPerMinuteAndClient;
+    }
+
     /** The most bytes (document and files together) a guest may attach in one upload. */
     public long guestMaxUploadBytes() {
         return guestMaxUploadBytes;
@@ -180,7 +197,8 @@ public class FederationSettings {
 
     // A wrong value stops the server at startup instead of failing every guest login later: a text that
     // is no ISO-8601 duration, or one that is not positive (the tokens would expire at once and the
-    // clients renew them in a loop). The bean itself is created lazily, so the start of the application
+    // clients renew them in a loop). The same goes for a proxy that is no address
+    // and for an own url that names no server. The bean itself is created lazily, so the start of the application
     // creates it (and so runs this) through the observer below.
     void onStartup(@Observes @Initialized(ApplicationScoped.class) Object event) {
         validate();
@@ -196,11 +214,19 @@ public class FederationSettings {
         if (guestSessionLifetime.isZero() || guestSessionLifetime.isNegative()) {
             throw new IllegalStateException("federation.guest-session.ttl must be positive: " + guestSessionTtl);
         }
+        if (enabled && urls.stream().anyMatch(url -> domainOf(url).isEmpty())) {
+            throw new IllegalStateException("secure-doc.urls must be URLs like https://imagey.cloud to federate");
+        }
+        try {
+            proxies = new TrustedProxies(Arrays.asList(trustedProxies.split(",")));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("federation.trusted-proxies must be IP addresses or CIDR ranges: " + trustedProxies, e);
+        }
     }
 
-    /** The proxies in front of this server ({@code federation.trusted-proxies}), as addresses or CIDR ranges. */
-    public List<String> trustedProxies() {
-        return Arrays.stream(trustedProxies.split(",")).map(String::trim).filter(entry -> !entry.isEmpty()).toList();
+    /** The proxies in front of this server ({@code federation.trusted-proxies}). */
+    public TrustedProxies trustedProxies() {
+        return proxies;
     }
 
     /** The most session requests per minute one client address may make. */
@@ -208,10 +234,26 @@ public class FederationSettings {
         return sessionsPerMinute;
     }
 
-    /** The {@code host[:port]} (lower case) of a URL such as an origin, as assertions name a server. */
-    public static String domainOf(DomainName url) {
-        URI uri = URI.create(url.value());
-        return (uri.getHost() + (uri.getPort() < 0 ? "" : ":" + uri.getPort())).toLowerCase(Locale.ROOT);
+    /**
+     * The {@code host[:port]} (lower case) of a URL such as an origin, as assertions name a server: without the
+     * default port. Empty if it names no server, as the {@code Origin} of a request may be anything.
+     */
+    private static Optional<String> domainOf(DomainName url) {
+        try {
+            URI uri = new URI(url.value());
+            if (uri.getHost() == null) {
+                return Optional.empty();
+            }
+            boolean defaultPort = uri.getPort() < 0 || uri.getPort() == ("http".equals(uri.getScheme()) ? HTTP_PORT : HTTPS_PORT);
+            return Optional.of((uri.getHost() + (defaultPort ? "" : ":" + uri.getPort())).toLowerCase(Locale.ROOT));
+        } catch (URISyntaxException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** The domain of {@code url}, if it is one of the {@link #ownDomains}. */
+    public Optional<String> ownDomain(DomainName url) {
+        return domainOf(url).filter(ownDomains()::contains);
     }
 
     /**
@@ -225,7 +267,7 @@ public class FederationSettings {
         }
         Set<String> domains = new HashSet<>();
         for (DomainName url : urls) {
-            domains.add(domainOf(url));
+            domainOf(url).ifPresent(domains::add);
         }
         ownDomains = Set.copyOf(domains);
         return ownDomains;

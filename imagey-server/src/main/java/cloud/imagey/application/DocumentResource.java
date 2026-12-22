@@ -54,8 +54,6 @@ import jakarta.ws.rs.core.UriInfo;
 
 import org.apache.cxf.jaxrs.ext.multipart.Attachment;
 import org.apache.cxf.jaxrs.ext.multipart.Multipart;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 import cloud.imagey.application.authentication.SessionGuest;
 import cloud.imagey.domain.document.AccessPath;
@@ -72,14 +70,25 @@ import cloud.imagey.domain.encryption.EncryptedContent;
 import cloud.imagey.domain.encryption.EncryptedSharedKey;
 import cloud.imagey.domain.token.Kid;
 import cloud.imagey.domain.user.User;
-import cloud.imagey.infrastructure.ResourceConflictException;
 import cloud.imagey.infrastructure.ResourceForbiddenException;
 
+/**
+ * Stores and delivers <em>Documents</em> (see {@code CONTEXT.md}): their metadata, files and keys. All of it
+ * is encrypted by the clients, so the server cannot tell a folder from an image. It only knows who may
+ * access what, and even that just as hashes: a member proves with an {@link AccessPath} that they reach a
+ * document (ADR 0009).
+ *
+ * <p>The <em>owner</em> of a tree may write to it, a <em>member</em> may only read. The one exception is the
+ * upload: it stores the new document in the tree of the caller and adds it to a folder that may belong to
+ * somebody else, if they gave the caller the <em>Contribution Right</em> (ADR 0004). {@link DocumentService}
+ * checks that.
+ *
+ * <p>Several clients may change a folder at the same time. Clients therefore send the {@code ETag} they have
+ * read, and get a 412 if the document has changed since (ADR 0011).
+ */
 @ApplicationScoped
 @Path("{userId}/documents")
 public class DocumentResource {
-
-    private static final Logger LOG = LogManager.getLogger(DocumentResource.class);
 
     @Inject
     private DocumentRepository documentRepository;
@@ -114,33 +123,19 @@ public class DocumentResource {
         @Context Request request) throws IOException {
 
         Optional<EncryptedMetadata> current = documentRepository.loadEncryptedMetadataWithETag(user, documentId);
-        Optional<Response> preconditionFailure = current.flatMap(existing ->
-            ofNullable(request.evaluatePreconditions(new EntityTag(existing.etag()))).map(ResponseBuilder::build));
-        if (preconditionFailure.isPresent()) {
-            return preconditionFailure.get();
+        // Without a tag for a missing document: it fails an If-Match then. Not with Optional.map, because
+        // the result is null if the precondition is met.
+        ResponseBuilder preconditionFailure = current.isPresent()
+            ? request.evaluatePreconditions(new EntityTag(current.get().etag()))
+            : request.evaluatePreconditions();
+        if (preconditionFailure != null) {
+            return preconditionFailure.build();
         }
-
-        // A document is not distinguished from a folder (a folder's content IS its metadata.enc, see
-        // DocumentService#uploadDocument) - writing here unconditionally once evaluatePreconditions()
-        // above passed would leave the exact "document vanishes" race ADR 0011 closed for uploads
-        // open on this endpoint. Guard with the same version read above instead of a fresh one, so
-        // the precondition check and the write agree on one snapshot.
-        boolean written = current
-            .map(existing -> documentRepository.persistIfCurrent(user, documentId, metadata, existing.version()))
-            .orElseGet(() -> {
-                documentRepository.persist(user, documentId, metadata);
-                return true;
-            });
-        if (!written) {
-            return Response.status(Response.Status.PRECONDITION_FAILED).build();
-        }
-
         // Hand back the new ETag so the client can chain another save without a re-read - the PUT
         // response is otherwise the only place it can learn the post-write tag (a 204 with no tag
         // leaves the client on a stale ETag and its next save 412s).
-        ResponseBuilder response = noContent();
-        documentRepository.getETag(user, documentId).ifPresent(etag -> response.tag(new EntityTag(etag)));
-        return response.build();
+        String etag = documentService.updateDocument(user, documentId, metadata, current);
+        return noContent().tag(new EntityTag(etag)).build();
     }
 
     @GET
@@ -165,7 +160,7 @@ public class DocumentResource {
         @PathParam("contentId") DocumentId contentId,
         EncryptedContent content) throws IOException {
 
-        documentRepository.persist(user, documentId, new FileName(contentId.id()), content);
+        documentService.storeFile(user, documentId, new FileName(contentId.id()), content);
         return ok().build();
     }
 
@@ -195,7 +190,7 @@ public class DocumentResource {
         @PathParam("documentId") DocumentId documentId,
         EncryptedSharedKey key) throws IOException {
 
-        documentRepository.create(user, documentId, key);
+        documentService.storeKey(user, documentId, key);
         return ok().build();
     }
 
@@ -207,12 +202,7 @@ public class DocumentResource {
         @PathParam("documentId") DocumentId documentId,
         @PathParam("grantee") User grantee) {
 
-        requireExisting(user, documentId);
-        // The right belongs to a grant: only somebody the folder was shared with can be given it.
-        if (!documentRepository.hasDirectGrant(user, documentId, grantee)) {
-            throw new ResourceConflictException("Document " + documentId.id() + " is not shared with the grantee.");
-        }
-        documentRepository.allowContributions(user, documentId, grantee);
+        documentService.allowContributions(user, documentId, grantee);
         return noContent().build();
     }
 
@@ -224,15 +214,8 @@ public class DocumentResource {
         @PathParam("documentId") DocumentId documentId,
         @PathParam("grantee") User grantee) {
 
-        requireExisting(user, documentId);
-        documentRepository.denyContributions(user, documentId, grantee);
+        documentService.denyContributions(user, documentId, grantee);
         return noContent().build();
-    }
-
-    private void requireExisting(User user, DocumentId documentId) {
-        if (!documentRepository.documentExists(user, documentId)) {
-            throw new NotFoundException();
-        }
     }
 
     @POST

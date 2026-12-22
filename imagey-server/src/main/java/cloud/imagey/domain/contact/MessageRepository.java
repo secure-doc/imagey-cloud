@@ -23,6 +23,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Stream;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -34,12 +36,30 @@ import cloud.imagey.domain.user.User;
 @ApplicationScoped
 public class MessageRepository extends AbstractUserFileRepository {
 
+    private static final int LOCKS = 64;
+
     @Inject
     private Clock clock;
 
+    // Per instance: this server runs as one instance.
+    private final AtomicLong lastMillis = new AtomicLong();
+    private final Object[] locks = Stream.generate(Object::new).limit(LOCKS).toArray();
+
     public Message persist(User owner, DocumentId chatId, User sender, MessageContent encryptedContent) {
+        // Ids are assigned and stored in the same order: a client that already has a later message never
+        // asks for an earlier one again.
+        synchronized (locks[Math.floorMod(chatId.hashCode(), locks.length)]) {
+            return persist(owner, chatId, sender, encryptedContent, nextInstant());
+        }
+    }
+
+    /** The current time, but later than that of every message before: the ids sort by it. */
+    private Instant nextInstant() {
+        return Instant.ofEpochMilli(lastMillis.updateAndGet(last -> Math.max(last + 1, clock.millis())));
+    }
+
+    private Message persist(User owner, DocumentId chatId, User sender, MessageContent encryptedContent, Instant now) {
         // One instant for both the id's prefix and the stored timestamp (ADR 0021).
-        Instant now = clock.instant();
         MessageId id = new MessageId(now);
         MessageTimestamp timestamp = new MessageTimestamp(now);
         Message message = new Message(sender, encryptedContent).withTimestamp(timestamp);

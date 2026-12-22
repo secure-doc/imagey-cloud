@@ -16,7 +16,11 @@
  */
 package cloud.imagey.infrastructure.push;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import java.security.GeneralSecurityException;
+import java.security.InvalidKeyException;
+import java.security.Signature;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECParameterSpec;
@@ -24,6 +28,8 @@ import java.util.Optional;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.Initialized;
+import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 
 import org.apache.logging.log4j.LogManager;
@@ -35,7 +41,8 @@ import cloud.imagey.infrastructure.common.Base64Url;
 /**
  * The server's VAPID key pair (RFC 8292), from configuration ({@code PUSH_VAPID_PUBLIC_KEY}/{@code
  * PUSH_VAPID_PRIVATE_KEY}, the raw base64url output of {@code npx web-push generate-vapid-keys}).
- * Without both, push notifications are disabled - see {@link #isEnabled()} - never a startup failure.
+ * Without both, or if they are no pair, push notifications are disabled - see {@link #isEnabled()} - never a
+ * startup failure.
  */
 @ApplicationScoped
 public class VapidKeys {
@@ -57,17 +64,42 @@ public class VapidKeys {
 
     @PostConstruct
     void init() {
+        if (publicKeyConfig.isEmpty() && privateKeyConfig.isEmpty()) {
+            LOG.info("No push.vapid keys configured - push notifications are disabled");
+            return;
+        }
         if (publicKeyConfig.isEmpty() || privateKeyConfig.isEmpty()) {
+            LOG.error("Only one of the push.vapid keys is configured - push notifications are disabled");
             return;
         }
         try {
             ECParameterSpec params = EcKeys.parameterSpec();
             publicKey = EcKeys.toPublicKey(Base64Url.decode(publicKeyConfig.get()), params);
             privateKey = EcKeys.toPrivateKey(Base64Url.decode(privateKeyConfig.get()), params);
+            requirePair(publicKey, privateKey);
         } catch (GeneralSecurityException | IllegalArgumentException e) {
-            LOG.warn("Invalid push.vapid keys - push notifications are disabled", e);
+            LOG.error("Invalid push.vapid keys - push notifications are disabled", e);
             publicKey = null;
             privateKey = null;
+        }
+    }
+
+    /** Reports wrong keys when the server starts, not when somebody turns notifications on. */
+    void onStartup(@Observes @Initialized(ApplicationScoped.class) Object event) {
+        isEnabled();
+    }
+
+    // The push services would refuse every request otherwise. This also fails for a point off the curve.
+    private static void requirePair(ECPublicKey publicKey, ECPrivateKey privateKey) throws GeneralSecurityException {
+        byte[] data = "vapid".getBytes(UTF_8);
+        Signature signature = Signature.getInstance("SHA256withECDSA");
+        signature.initSign(privateKey);
+        signature.update(data);
+        byte[] signed = signature.sign();
+        signature.initVerify(publicKey);
+        signature.update(data);
+        if (!signature.verify(signed)) {
+            throw new InvalidKeyException("The keys are no pair");
         }
     }
 

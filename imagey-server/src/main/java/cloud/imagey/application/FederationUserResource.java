@@ -26,45 +26,44 @@ import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.json.Json;
 import jakarta.json.JsonObject;
-import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
-import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
-import cloud.imagey.domain.federation.FederationAddress;
 import cloud.imagey.domain.federation.FederationAssertionService;
 import cloud.imagey.domain.federation.FederationSettings;
 import cloud.imagey.domain.federation.ForeignUserMappingService;
-import cloud.imagey.domain.mail.Email;
 import cloud.imagey.domain.user.DomainName;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserId;
-import cloud.imagey.domain.user.UserMappingService;
-import cloud.imagey.infrastructure.federation.FederationDomain;
 
 /**
- * The federation calls of a logged-in local user (ADR 0013): they sit below {@code {userId}}, so that
- * {@code owner} applies, and a guest - who is never owner of these paths - gets 403.
+ * The part of <em>Federation</em> (see {@code CONTEXT.md}, ADR 0013) that only the own, logged-in users may
+ * call; what others may call is in {@link FederationResource}. It covers both directions:
+ * <ul>
+ *   <li>A user wants to go to another server: this server, their <em>Home Server</em>, signs an
+ *       <em>Assertion</em> with which their client gets a <em>Guest Session</em> there.</li>
+ *   <li>A user wants to share something with somebody on another server: this server gives that
+ *       <em>Foreign Principal</em> an id, under which the key can be filed before they have ever been here.</li>
+ * </ul>
+ *
+ * <p>The server knows addresses only as hashes. The client therefore has to send the address of its user,
+ * and the server checks that it belongs to them.
+ *
+ * <p>The calls sit below {@code {userId}}, so that {@code owner} applies: a guest is never owner of these
+ * paths and gets 403.
  */
 @Path("/")
 @ApplicationScoped
 public class FederationUserResource {
 
-    private static final Logger LOG = LogManager.getLogger(FederationUserResource.class);
-
     @Inject
     private FederationSettings settings;
     @Inject
     private FederationAssertionService assertionService;
-    @Inject
-    private UserMappingService userMappingService;
     @Inject
     private ForeignUserMappingService foreignUserMappingService;
     @Inject
@@ -83,17 +82,9 @@ public class FederationUserResource {
     public JsonObject assertion(@PathParam("userId") User user, AssertionRequest request) {
         requireEnabled();
         AssertionRequest body = Optional.ofNullable(request).orElse(new AssertionRequest(null, null));
-        String aud = FederationDomain.normalize(body.aud()).orElse(null);
-        Email email = FederationAddress.parse(body.email()).orElse(null);
-        String iss = FederationSettings.domainOf(currentDomain.get());
-        if (aud == null || email == null
-            || settings.ownDomains().contains(aud)
-            || !settings.ownDomains().contains(iss)
-            || !userMappingService.findUserId(email).map(user.id()::equals).orElse(false)) {
-            LOG.info("Assertion refused for audience {}", aud);
-            throw new ForbiddenException();
-        }
-        return Json.createObjectBuilder().add("assertion", assertionService.mint(iss, email, aud)).build();
+        String assertion = assertionService.vouchFor(user, body.email(), body.aud(), currentDomain.get());
+        // Built by hand: Johnzon writes a record with a single component as the bare value
+        return Json.createObjectBuilder().add("assertion", assertion).build();
     }
 
     /**
@@ -108,16 +99,10 @@ public class FederationUserResource {
     public JsonObject foreignPrincipal(@PathParam("userId") User user, ForeignPrincipalRequest request) {
         requireEnabled();
         ForeignPrincipalRequest body = Optional.ofNullable(request).orElse(new ForeignPrincipalRequest(null, null));
-        String domain = FederationDomain.normalize(body.domain()).orElse(null);
-        Email address = FederationAddress.parse(body.address()).orElse(null);
-        if (domain == null || address == null || settings.ownDomains().contains(domain)) {
-            throw new BadRequestException();
-        }
-        UserId id = foreignUserMappingService.register(domain, address);
+        UserId id = foreignUserMappingService.registerPrincipal(body.domain(), body.address());
         return Json.createObjectBuilder().add("userId", id.id()).build();
     }
 
-    // The responses are JSON objects built by hand: Johnzon writes a record with a single component as the bare value.
     private void requireEnabled() {
         if (!settings.enabled()) {
             throw new NotFoundException();

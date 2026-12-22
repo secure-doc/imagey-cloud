@@ -30,17 +30,19 @@ export default function AuthenticationDialog({
       .then((registrationResult) => setRegistrationResult(registrationResult));
   }, [email]);
   switch (registrationResult) {
-    case RegistrationResult.RegistrationStarted:
+    case RegistrationResult.MailSent:
       return (
         <dialog className="surface-bright" open>
-          {t("Registration Mail with verification link was sent")}
+          {t("We have sent you a mail with a link to continue.")}
         </dialog>
       );
 
-    case RegistrationResult.AuthenticationStarted:
+    case RegistrationResult.TooManyRequests:
       return (
         <dialog className="surface-bright" open>
-          {t("Mail with login link was sent")}
+          {t(
+            "Too many mails were requested. Please use the link in the latest mail or try again later.",
+          )}
         </dialog>
       );
 

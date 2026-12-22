@@ -76,7 +76,11 @@ public class FederationAssertionVerifier {
         this.clock = clock;
     }
 
-    public VerifiedAssertion verify(String assertion) {
+    /**
+     * @param client the address of the caller, who is not authenticated: it limits how many servers one
+     *               caller can make this one contact
+     */
+    public VerifiedAssertion verify(String assertion, String client) {
         if (!settings.enabled()) {
             throw new InvalidAssertion("federation is off");
         }
@@ -92,7 +96,7 @@ public class FederationAssertionVerifier {
         }
         Email sub = FederationAddress.parse(claims.getSubject())
             .orElseThrow(() -> new InvalidAssertion("sub is no address"));
-        checkSignature(jwt, iss);
+        checkSignature(jwt, iss, client);
         return new VerifiedAssertion(iss, sub, jti, expires);
     }
 
@@ -153,7 +157,9 @@ public class FederationAssertionVerifier {
 
     private void checkAudience(JWTClaimsSet claims) {
         List<String> audience = claims.getAudience();
-        if (audience.size() != 1 || !settings.ownDomains().contains(audience.get(0).toLowerCase(Locale.ROOT))) {
+        // The list may contain null, as the claims are not verified yet
+        if (audience.size() != 1 || audience.get(0) == null
+            || !settings.ownDomains().contains(audience.get(0).toLowerCase(Locale.ROOT))) {
             throw new InvalidAssertion("aud is not this server alone");
         }
     }
@@ -176,14 +182,14 @@ public class FederationAssertionVerifier {
         return expires;
     }
 
-    private void checkSignature(SignedJWT jwt, String iss) {
-        Optional<ECKey> key = resolver.resolve(iss, jwt.getHeader().getKeyID());
+    private void checkSignature(SignedJWT jwt, String iss, String client) {
+        Optional<ECKey> key = resolver.resolve(iss, jwt.getHeader().getKeyID(), client);
         if (key.isEmpty()) {
-            throw new InvalidAssertion("no key for " + iss);
+            throw new InvalidAssertion("no key of the issuer");
         }
         try {
             if (!jwt.verify(new ECDSAVerifier(key.get()))) {
-                throw new InvalidAssertion("signature invalid");
+                throw InvalidAssertion.suspicious("signature invalid");
             }
         } catch (JOSEException e) {
             throw new InvalidAssertion("signature not checkable");

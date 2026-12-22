@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Too many mails were requested. Please use the link in the latest mail or try again later.": "Es wurden zu viele Mails angefordert. Bitte nutze den Link in der letzten Mail oder versuche es später noch einmal.",
+    "We have sent you a mail with a link to continue.": "Wir haben dir eine Mail mit einem Link zum Fortfahren geschickt.",
     "{{browser}} on {{os}}": "{{browser}} auf {{os}}",
     "{{name}} cannot be played in the browser": "{{name}} kann im Browser nicht abgespielt werden",
     "{{name}} is ready": "{{name}} ist bereit",
@@ -93,7 +95,6 @@
     "Loading...": "Wird geladen...",
     "Login via Device Key": "Login via Geräteschlüssel",
     "Mail server is currently unavailable": "Der Mail-Server ist momentan nicht verfügbar",
-    "Mail with login link was sent": "Mail mit Login-Link wurde versendet",
     "May add content": "Darf Inhalte hinzufügen",
     "Name": "Name",
     "New contact request": "Neue Kontaktanfrage",
@@ -128,7 +129,6 @@
     "Profile": "Profil",
     "Profile saved": "Profil gespeichert",
     "Registered on {{date}}": "Registriert am {{date}}",
-    "Registration Mail with verification link was sent": "Registrierungsmail mit Verifizierungslink wurde versendet",
     "Rename device": "Gerät umbenennen",
     "Retry": "Erneut versuchen",
     "Save": "Speichern",

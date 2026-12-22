@@ -23,6 +23,10 @@ the timestamp in clear text next to the encrypted content.
   instant (`MessageId(Instant)` and `timestamp` come from one `Clock` reading).
 - The server clock is trustworthy and monotonic enough to sort; a client clock
   can be wrong or manipulated.
+- The id and the timestamp are strictly increasing: of two messages within one
+  millisecond the later one gets the next millisecond. Clients ask for the
+  messages after the last id they know, so an id that sorts before an already
+  delivered one would never arrive. This assumes a single server instance.
 - Format: ISO-8601 in UTC with fixed millisecond precision
   (`2026-10-06T14:03:12.481Z`, record `MessageTimestamp`).
 - `POST` answers `201` with the `Location` header and a body

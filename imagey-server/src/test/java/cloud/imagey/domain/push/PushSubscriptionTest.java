@@ -86,6 +86,16 @@ class PushSubscriptionTest {
     }
 
     @Test
+    @DisplayName("A refusal names neither the endpoint, which is a secret, nor its host")
+    void refusalHidesTheEndpoint() {
+        for (String endpoint : new String[] {"https://fcm.googleapis.com/secret token", "https://secret.example/x"}) {
+            assertThatThrownBy(() -> PushSubscription.parse(endpoint, "", "", List.of("fcm.googleapis.com")))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageNotContaining("secret");
+        }
+    }
+
+    @Test
     @DisplayName("Rejects a malformed endpoint URI")
     void rejectsMalformedEndpoint() {
         assertThatThrownBy(() -> new PushSubscription("not a uri", VALID_P256DH, VALID_AUTH))

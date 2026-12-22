@@ -71,7 +71,7 @@ public class ContactRepository extends AbstractUserFileRepository {
         try {
             return jsonb.fromJson(readString(key), ContactExchange.class);
         } catch (RuntimeException e) {
-            LOG.warn("Ignoring unparseable contact-request entry {}", key, e);
+            logUnparseable(e);
             return null;
         }
     }
@@ -101,8 +101,14 @@ public class ContactRepository extends AbstractUserFileRepository {
             // A half-written or legacy-format exchange file must not 500 invite / acceptInvitation /
             // declineInvitation / confirmReceipt - treat it as "no exchange" (same hardening as
             // parseExchange applies to the listing).
-            LOG.warn("Ignoring unparseable contact-request entry {}", key, e);
+            logUnparseable(e);
             return empty();
         }
+    }
+
+    // Neither the key, which would reveal who is in contact with whom, nor the message, which may quote
+    // the content.
+    private static void logUnparseable(RuntimeException e) {
+        LOG.warn("Ignoring an unparseable contact request ({})", e.getClass().getSimpleName());
     }
 }

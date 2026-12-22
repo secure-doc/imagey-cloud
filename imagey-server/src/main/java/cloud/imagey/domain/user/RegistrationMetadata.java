@@ -16,6 +16,11 @@
  */
 package cloud.imagey.domain.user;
 
+import java.util.Objects;
+import java.util.stream.Stream;
+
+import jakarta.validation.ValidationException;
+
 import cloud.imagey.domain.document.DocumentId;
 import cloud.imagey.domain.encryption.EncryptedPrivateKey;
 import cloud.imagey.domain.encryption.EncryptedSharedKey;
@@ -44,6 +49,21 @@ public record RegistrationMetadata(
     RegisteredDocument chatList,
     RegisteredDocument profile) {
 
+    // Checked before anything is stored. deviceInfo is optional, see UserService#register.
+    public RegistrationMetadata {
+        if (Stream.of(
+            userId, deviceId, devicePublicKey, mainPublicKey, encryptedPrivateKey, settingsKey, documentList, chatList, profile)
+            .anyMatch(Objects::isNull)) {
+            throw new ValidationException("A registration needs the ids, all keys and the three documents.");
+        }
+    }
+
     public record RegisteredDocument(DocumentId id, EncryptedSharedKey key) {
+
+        public RegisteredDocument {
+            if (id == null || key == null) {
+                throw new ValidationException("A document of a registration needs an id and a key.");
+            }
+        }
     }
 }

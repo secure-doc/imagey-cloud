@@ -286,6 +286,61 @@ public class MessageResourceTest {
     }
 
     @Test
+    @DisplayName("Who waits in a chat with the same id in another tree neither receives nor injects messages")
+    void waitingIsSeparatedByOwner() throws Exception {
+        Cookie strangerCookie = tokenCookie(new User(new UserId("stranger")));
+        writeStringToFile(new File(rootPath, "stranger/documents/" + CHAT_ID + "/metadata.enc"), "own", UTF_8);
+
+        Future<String> stranger = waitForMessages("stranger", strangerCookie);
+        contactClient.messages(null).post(text("for the owner")).close();
+        assertThat(stranger.get()).isEqualTo("[]");
+
+        String newest = ownerClient.messages(null).get(new GenericType<List<Message>>() { }).get(0).id().value();
+        Future<List<Message>> ownerMessages = ownerClient.messages(newest)
+            .header("Prefer", "wait=30").async().get(new GenericType<List<Message>>() { });
+        Thread.sleep(400);
+        chatOf("stranger", strangerCookie).post(text("injected")).close();
+        assertThat(ownerMessages.get()).isEmpty();
+    }
+
+    private Future<String> waitForMessages(String user, Cookie cookie) throws InterruptedException {
+        Future<String> messages = chatOf(user, cookie).header("Prefer", "wait=30").async().get(String.class);
+        Thread.sleep(400);
+        return messages;
+    }
+
+    private Builder chatOf(String user, Cookie cookie) {
+        return newClient().target("http://localhost:" + config.getHttpPort())
+            .path("users/" + user + "/documents/" + CHAT_ID + "/messages").request().cookie(cookie);
+    }
+
+    @Test
+    @DisplayName("A message must have a content, and at most 64 KB of it")
+    void contentSize() {
+        int limit = 64 * 1024;
+
+        assertThat(contactClient.messages(null).post(text("")).getStatus()).isEqualTo(400);
+        assertThat(contactClient.messages(null).post(text("x".repeat(limit))).getStatus()).isEqualTo(201);
+        assertThat(contactClient.messages(null).post(text("x".repeat(limit + 1))).getStatus()).isEqualTo(413);
+    }
+
+    @Test
+    @DisplayName("A user can send a limited number of messages per minute")
+    void messagesPerMinute() throws IOException {
+        Cookie chattyCookie = tokenCookie(new User(new UserId("chatty")));
+        writeStringToFile(new File(rootPath, "chatty/documents/" + CHAT_ID + "/metadata.enc"), "own", UTF_8);
+
+        for (int i = 0; i < 120; i++) {
+            Response sent = chatOf("chatty", chattyCookie).post(text("message"));
+            assertThat(sent.getStatus()).isEqualTo(CREATED.getStatusCode());
+            sent.close();
+        }
+        Response refused = chatOf("chatty", chattyCookie).post(text("message"));
+        assertThat(refused.getStatus()).isEqualTo(429);
+        assertThat(refused.getHeaderString("Retry-After")).isNotNull();
+    }
+
+    @Test
     @DisplayName("Prefer header with number format exception falls back to 0 timeout")
     void testPreferHeaderNumberFormatException() throws Exception {
         Response response = ownerClient.messages(null)

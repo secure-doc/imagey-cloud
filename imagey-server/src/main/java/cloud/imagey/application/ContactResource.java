@@ -43,9 +43,6 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriBuilder;
 import jakarta.ws.rs.core.UriInfo;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
 import cloud.imagey.domain.contact.ContactExchange;
 import cloud.imagey.domain.contact.ContactRepository;
 import cloud.imagey.domain.contact.ContactService;
@@ -59,11 +56,27 @@ import cloud.imagey.domain.encryption.PublicKey.Serializer;
 import cloud.imagey.domain.mail.Email;
 import cloud.imagey.domain.user.User;
 
+/**
+ * Turns two users into <em>Contacts</em> by means of a <em>Contact Request</em> (see {@code CONTEXT.md}).
+ * It takes three steps, because the inviter cannot know the public key of the invitee, who may not even
+ * be registered yet (ADR 0015):
+ *
+ * <ol>
+ *   <li>The inviter posts a request to an email address. If nobody is registered with it, the invitee
+ *       gets an invitation by email.</li>
+ *   <li>The invitee accepts, which hands over their public key. From now on they can already write
+ *       messages, although the chat does not exist yet.</li>
+ *   <li>The inviter creates the chat and confirms the receipt, which makes the invitee a member of it.</li>
+ * </ol>
+ *
+ * <p>Everyone only acts on their own copy of the request, hence the {@code owner} role; {@link
+ * ContactService} checks whose turn it is and updates both copies. The invitee can deny a request, which
+ * blocks further ones of the inviter; the inviter can only withdraw it. Names and addresses in a request are
+ * encrypted by the clients (ADR 0016).
+ */
 @Path("/")
 @ApplicationScoped
 public class ContactResource {
-
-    private static final Logger LOG = LogManager.getLogger(ContactResource.class);
 
     @Inject
     private ContactService contactService;
@@ -75,6 +88,7 @@ public class ContactResource {
     @Path("{userId}/contact-requests")
     @Consumes(APPLICATION_JSON)
     public Response requestContact(@PathParam("userId") User inviter, ContactRequest request, @Context UriInfo uriInfo) throws IOException {
+        requireBody(request);
         Optional<User> invitee = contactService.invite(
             inviter, request.inviterEmail(), request.invitee(), request.publicKey(), request.publicProfileId(),
             request.chatId(), request.contactInfo());
@@ -111,6 +125,7 @@ public class ContactResource {
         @PathParam("contact") User contact,
         ContactRequestUpdate update) throws IOException {
 
+        requireBody(update);
         if (update.status() == ContactStatus.RECEIVED) {
             contactService.confirmReceipt(user, contact);
         } else if (update.status() == ContactStatus.ACCEPTED) {
@@ -122,14 +137,21 @@ public class ContactResource {
         }
     }
 
+    private static void requireBody(Object body) {
+        if (body == null) {
+            throw new BadRequestException("The request must have a body");
+        }
+    }
+
     // inviterEmail is the caller's own address, used only to name the inviter in the invitation
-    // email of a not-yet-registered invitee (see ContactService.invite); it is never stored.
+    // email of a not-yet-registered invitee (see ContactService.invite); it is never stored, and
+    // empty if the client does not know it.
     public record ContactRequest(
         Email invitee,
         Email inviterEmail,
         @JsonbTypeSerializer(Serializer.class)
         @JsonbTypeDeserializer(Deserializer.class) PublicKey publicKey,
-        // The inviter's "public-profile" Document id, nullable (see docs/plans/chat-public-profile.md).
+        // The inviter's "public-profile" Document id, nullable.
         DocumentId publicProfileId,
         // The id of the chat the inviter will own (ADR 0015), chosen by the inviter's client.
         DocumentId chatId,

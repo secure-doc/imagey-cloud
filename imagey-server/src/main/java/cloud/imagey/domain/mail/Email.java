@@ -16,8 +16,21 @@
  */
 package cloud.imagey.domain.mail;
 
+import java.util.regex.Pattern;
+
 public record Email(String address) {
+
+    private static final int MAX_LENGTH = 254;
+    // No characters that make a list, a name or a comment of it (RFC 5322): the server mails to one address only.
+    private static final String PART = "[^@\\s\\p{Cntrl},;:<>()\\[\\]\"\\\\]+";
+    private static final Pattern MAILBOX = Pattern.compile(PART + "@" + PART + "\\." + PART);
+
     public Email {
         address = address.toLowerCase();
+    }
+
+    /** Whether this is a single plain address, i.e. whether a mail may be sent to it. Says nothing about its existence. */
+    public boolean isMailbox() {
+        return address.length() <= MAX_LENGTH && MAILBOX.matcher(address).matches();
     }
 }

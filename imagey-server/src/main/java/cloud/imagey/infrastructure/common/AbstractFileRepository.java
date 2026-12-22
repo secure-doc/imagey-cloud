@@ -101,7 +101,7 @@ public class AbstractFileRepository {
      */
     protected void createIfAbsent(String key, String content) {
         if (!putIfAbsent(key, content.getBytes(UTF_8)) && !readString(key).equals(content)) {
-            throw new ResourceConflictException(key + " already exists");
+            throw new ResourceConflictException("The entry already exists with other content");
         }
     }
 

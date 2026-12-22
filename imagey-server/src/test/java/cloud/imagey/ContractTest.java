@@ -81,6 +81,7 @@ public class ContractTest {
     private static final File TEST_DATA_DIRECTORY = new File("src/test/resources/data");
     // Persona userIds, matching UserFactory and the src/test/resources/data directory names.
     private static final String MARY = UserFactory.MARY_ID.id();
+    private static final String MARYS_DOCUMENTS = "users/" + MARY + "/documents/";
     private static final String JOE = UserFactory.JOE_ID.id();
     private static final String ALICE = UserFactory.ALICE_ID.id();
     private static final String LAURA = UserFactory.LAURA_ID.id();
@@ -222,20 +223,35 @@ public class ContractTest {
                     new Email("joe@imagey.cloud"), ONE_DAY);
                 updatableRequest.setUri(create("http://localhost:" + config.getHttpPort()
                     + "/invitations/" + invitationToken.token() + "?invited-by=d20cf443-4f96-418f-a957-c8cbef8677c3"));
-            } else if ("PUT".equals(method) && path.contains("users/" + MARY + "/documents")) {
-                setCurrentETag(updatableRequest, path);
+            } else {
+                prepareWrite(updatableRequest, method, path);
             }
         }
         context.verifyInteraction();
     }
 
-    private void setCurrentETag(ClassicHttpRequest request, String path) {
-        String marker = "users/" + MARY + "/documents";
-        String documentId = path.substring(path.indexOf(marker) + marker.length() + 1);
-        // Not for what lies below a document, e.g. {documentId}/contributions/{grantee}
-        if (!documentId.contains("/")) {
-            documentRepository.getETag(new User(new UserId(MARY)), new DocumentId(documentId))
+    private void prepareWrite(ClassicHttpRequest request, String method, String path) {
+        if ("POST".equals(method) && path.endsWith("/messages")) {
+            // The consumer cannot pin the content, it is encrypted with a random iv
+            request.setEntity(new StringEntity("encrypted-content"));
+        } else if (path.contains(MARYS_DOCUMENTS)) {
+            prepareDocumentWrite(request, method, path);
+        }
+    }
+
+    // The consumer pins neither the encrypted metadata nor, for every document, a state in which it exists.
+    private void prepareDocumentWrite(ClassicHttpRequest request, String method, String path) {
+        // {documentId}, {documentId}/files/{contentId}, {documentId}/keys, ...
+        String[] segments = path.substring(path.indexOf(MARYS_DOCUMENTS) + MARYS_DOCUMENTS.length()).split("/");
+        User mary = new User(new UserId(MARY));
+        DocumentId documentId = new DocumentId(segments[0]);
+        if ("PUT".equals(method) && segments.length == 1) {
+            request.setEntity(new StringEntity("metadata"));
+            documentRepository.getETag(mary, documentId)
                 .ifPresent(etag -> request.setHeader("If-Match", "\"" + etag + "\""));
+        } else if ("PUT".equals(method) && "files".equals(segments[1])
+            || "POST".equals(method) && "keys".equals(segments[1])) {
+            documentRepository.persistIfAbsent(mary, documentId, new EncryptedContent("metadata".getBytes(UTF_8)));
         }
     }
 

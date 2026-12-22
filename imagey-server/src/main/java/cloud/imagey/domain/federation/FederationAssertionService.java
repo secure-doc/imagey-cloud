@@ -25,6 +25,9 @@ import java.util.UUID;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -34,6 +37,11 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 
 import cloud.imagey.domain.mail.Email;
+import cloud.imagey.domain.user.DomainName;
+import cloud.imagey.domain.user.User;
+import cloud.imagey.domain.user.UserMappingService;
+import cloud.imagey.infrastructure.ResourceForbiddenException;
+import cloud.imagey.infrastructure.federation.FederationDomain;
 
 /**
  * Signs the assertion with which a logged-in user of this server proves to another server that they
@@ -48,6 +56,14 @@ public class FederationAssertionService {
     /** How long an assertion lives. */
     public static final Duration LIFETIME = Duration.ofSeconds(60);
 
+    private static final Logger LOG = LogManager.getLogger(FederationAssertionService.class);
+
+    @Inject
+    private FederationSettings settings;
+
+    @Inject
+    private UserMappingService userMappingService;
+
     @Inject
     private FederationSigningKey signingKey;
 
@@ -60,6 +76,28 @@ public class FederationAssertionService {
     public FederationAssertionService(FederationSigningKey signingKey, Clock clock) {
         this.signingKey = signingKey;
         this.clock = clock;
+    }
+
+    /**
+     * The assertion with which {@code user} proves to the server {@code audience} that they own {@code address}.
+     * The values are as the client sent them. A refusal names its reason for the log only.
+     *
+     * @param url the url under which the client reached this server; its domain becomes the issuer
+     */
+    public String vouchFor(User user, String address, String audience, DomainName url) {
+        String aud = FederationDomain.normalize(audience)
+            .orElseThrow(() -> new ResourceForbiddenException("Assertion refused: the audience is no server"));
+        if (settings.ownDomains().contains(aud)) {
+            throw new ResourceForbiddenException("Assertion refused: the audience is this server");
+        }
+        String iss = settings.ownDomain(url)
+            .orElseThrow(() -> new ResourceForbiddenException("Assertion refused: not called under an own url"));
+        Email email = FederationAddress.parse(address)
+            .filter(parsed -> userMappingService.findUserId(parsed).filter(user.id()::equals).isPresent())
+            .orElseThrow(() -> new ResourceForbiddenException("Assertion refused: the address does not belong to the user"));
+        String assertion = mint(iss, email, aud);
+        LOG.debug("Assertion issued");
+        return assertion;
     }
 
     /** The compact JWS: {@code iss} (this server) vouches that {@code address} is logged in, for {@code aud} only. */

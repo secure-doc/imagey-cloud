@@ -105,11 +105,21 @@ public class DocumentRepositoryTest {
         filesFolder.mkdirs();
 
         EncryptedContent content = new EncryptedContent(new byte[]{4, 5, 6});
-        FileName fileName = new FileName("test.txt");
+        FileName fileName = new FileName("test-file");
         documentRepository.persist(user, documentId, fileName, content);
 
-        File contentFile = new File(filesFolder, "test.txt");
+        File contentFile = new File(filesFolder, "test-file");
         assertThat(contentFile).exists();
+    }
+
+    @Test
+    @DisplayName("persistIfAbsent does not overwrite a document that was created in the meantime")
+    void persistIfAbsentKeepsExistingDocument() {
+        EncryptedContent first = new EncryptedContent(new byte[]{1});
+
+        assertThat(documentRepository.persistIfAbsent(user, documentId, first)).isTrue();
+        assertThat(documentRepository.persistIfAbsent(user, documentId, new EncryptedContent(new byte[]{2}))).isFalse();
+        assertThat(documentRepository.loadEncryptedMetadata(user, documentId).orElseThrow().content()).isEqualTo(new byte[]{1});
     }
 
     @Test

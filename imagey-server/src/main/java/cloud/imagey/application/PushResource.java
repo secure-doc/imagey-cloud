@@ -29,9 +29,12 @@ import jakarta.ws.rs.Produces;
 import cloud.imagey.infrastructure.push.VapidKeys;
 
 /**
- * A literal path segment next to {@code /users/verifications} (see {@code
- * cloud.imagey.application.authentication}) - the JAX-RS application lives under {@code /users}, so
- * this cannot be its own top-level path.
+ * Publishes the public one of the <em>VAPID Keys</em> (see {@code CONTEXT.md}). A browser needs it to create a
+ * <em>Push Subscription</em> that only this server can use. It is the same for everybody and no secret, so no
+ * session is needed.
+ *
+ * <p>The subscription itself belongs to a device and is stored by {@link DeviceResource}. What is sent to it,
+ * and when, is decided by {@code PushNotificationService} (ADR 0020).
  */
 @ApplicationScoped
 @Path("push")
@@ -40,7 +43,10 @@ public class PushResource {
     @Inject
     private VapidKeys vapidKeys;
 
-    /** 404 when push is disabled (no VAPID keys configured) - the client then never offers to enable it. */
+    /**
+     * 404 if push is off because no VAPID keys are configured. The client does not ask in advance: a user
+     * who turns notifications on gets an error then.
+     */
     @GET
     @Path("vapid-public-key")
     @PermitAll

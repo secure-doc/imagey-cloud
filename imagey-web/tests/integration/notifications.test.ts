@@ -65,15 +65,27 @@ async function stubPushApis(
 ) {
   await page.addInitScript((initialPermission) => {
     let subscription: {
+      options: { applicationServerKey: ArrayBufferLike | null };
       toJSON(): unknown;
       unsubscribe(): Promise<boolean>;
     } | null = null;
     const fakeRegistration = {
       pushManager: {
-        subscribe: async () => {
+        subscribe: async (options: { applicationServerKey?: Uint8Array }) => {
+          const key = options.applicationServerKey;
+          const current = subscription?.options.applicationServerKey;
+          if (
+            current &&
+            key &&
+            String(new Uint8Array(current)) !== String(key)
+          ) {
+            throw new DOMException("Another key", "InvalidStateError");
+          }
           subscription = {
+            options: { applicationServerKey: key?.slice().buffer ?? null },
             toJSON: () => ({
-              endpoint: "https://fcm.googleapis.com/fcm/send/xyz",
+              // OUTDATED_KEY is the only one of this length.
+              endpoint: `https://fcm.googleapis.com/fcm/send/${key?.length === 3 ? "outdated" : "xyz"}`,
               keys: { p256dh: "p256dh-key", auth: "auth-secret" },
             }),
             unsubscribe: async () => {
@@ -118,6 +130,7 @@ async function stubPushApis(
 // real encrypted notification keyring built with the actual CryptoService -
 // only the notification surface (showNotification/visibleClientRoutes) and
 // the network calls (recovery-key, message-by-id) are stubbed.
+const OUTDATED_KEY = [1, 2, 3];
 const DEVICE_ID = TestData.mary.devices[0].deviceId;
 const DEVICE_PUBLIC_KEY = TestData.mary.devices[0].publicDeviceKey!;
 const RECOVERY_KEY = "the-recovery-key";
@@ -1962,6 +1975,7 @@ test.describe("pushSubscriptionService.reconcile", () => {
       record: boolean;
       recordEndpoint?: string;
       subscribed?: boolean;
+      subscribedWith?: number[];
       registration?: "rejected";
     },
   ) {
@@ -1977,6 +1991,12 @@ test.describe("pushSubscriptionService.reconcile", () => {
         const registration = await navigator.serviceWorker.ready;
         if (options.subscribed) {
           await registration.pushManager.subscribe({ userVisibleOnly: true });
+        }
+        if (options.subscribedWith) {
+          await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: new Uint8Array(options.subscribedWith),
+          });
         }
         await window.pushSubscriptionService.reconcile(
           userId,
@@ -2055,6 +2075,52 @@ test.describe("pushSubscriptionService.reconcile", () => {
       }),
     ]);
     expect(endpoint).toBe("https://fcm.googleapis.com/fcm/send/xyz");
+  });
+
+  test("replaces a subscription for an outdated VAPID key of the server", async ({
+    page,
+  }) => {
+    const { puts, privateDeviceKey } = await prepare(page);
+
+    const endpoint = await reconcile(page, privateDeviceKey, {
+      record: true,
+      recordEndpoint: "https://fcm.googleapis.com/fcm/send/outdated",
+      subscribedWith: OUTDATED_KEY,
+    });
+
+    expect(puts).toEqual([
+      expect.objectContaining({
+        endpoint: "https://fcm.googleapis.com/fcm/send/xyz",
+      }),
+    ]);
+    expect(endpoint).toBe("https://fcm.googleapis.com/fcm/send/xyz");
+  });
+
+  test("push can be enabled although the browser has a subscription for an outdated VAPID key", async ({
+    page,
+  }) => {
+    const { puts, privateDeviceKey } = await prepare(page);
+
+    await page.evaluate(
+      async ({ userId, privateDeviceKey, outdatedKey }) => {
+        const registration = await navigator.serviceWorker.ready;
+        await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: new Uint8Array(outdatedKey),
+        });
+        await window.pushSubscriptionService.enable(userId, {
+          publicKey: {},
+          privateKey: privateDeviceKey,
+        });
+      },
+      { userId: MARY_ID, privateDeviceKey, outdatedKey: OUTDATED_KEY },
+    );
+
+    expect(puts).toEqual([
+      expect.objectContaining({
+        endpoint: "https://fcm.googleapis.com/fcm/send/xyz",
+      }),
+    ]);
   });
 
   test("subscribes again when the browser lost its subscription", async ({

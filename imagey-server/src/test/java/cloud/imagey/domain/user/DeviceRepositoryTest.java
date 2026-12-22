@@ -36,8 +36,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import cloud.imagey.domain.encryption.PrivateKeyMetadata;
 import cloud.imagey.domain.encryption.PublicKey;
 import cloud.imagey.domain.push.PushSubscription;
+import cloud.imagey.domain.token.Kid;
 
 @MonoMeecrowaveConfig
 public class DeviceRepositoryTest {
@@ -102,6 +104,16 @@ public class DeviceRepositoryTest {
     }
 
     @Test
+    @DisplayName("a private key with JSON special characters is stored as it is")
+    void storePrivateKeyWithSpecialCharacters() {
+        PrivateKeyMetadata key = new PrivateKeyMetadata("0", "test-device", "a\",\"encryptingDeviceId\":\"other");
+
+        deviceRepository.storeEncryptedPrivateKey(user, deviceId, key);
+
+        assertThat(deviceRepository.loadPrivateKey(user, deviceId, new Kid("0"))).contains(key);
+    }
+
+    @Test
     @DisplayName("loadPushSubscriptions returns every device's subscription, and only that file")
     void loadPushSubscriptionsListsEveryDevice() {
         DeviceId otherDevice = new DeviceId("other-device");
@@ -160,6 +172,20 @@ public class DeviceRepositoryTest {
 
         assertThat(deviceRepository.loadPushSubscriptions(user)).isEmpty();
         assertThat(deviceRepository.isRegistered(user, deviceId)).isTrue();
+    }
+
+    @Test
+    @DisplayName("An expired subscription is deleted, but not the one that has replaced it")
+    void deleteExpiredPushSubscription() {
+        PushSubscription old = subscription("https://fcm.googleapis.com/send/old");
+        PushSubscription current = subscription("https://fcm.googleapis.com/send/new");
+        deviceRepository.storePushSubscription(user, deviceId, current);
+
+        deviceRepository.deleteExpiredPushSubscription(user, deviceId, old);
+        assertThat(deviceRepository.loadPushSubscriptions(user)).containsValue(current);
+
+        deviceRepository.deleteExpiredPushSubscription(user, deviceId, current);
+        assertThat(deviceRepository.loadPushSubscriptions(user)).isEmpty();
     }
 
     private static PushSubscription subscription(String endpoint) {

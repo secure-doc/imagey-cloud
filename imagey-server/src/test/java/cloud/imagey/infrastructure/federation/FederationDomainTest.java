@@ -34,6 +34,14 @@ class FederationDomainTest {
         assertThat(FederationDomain.normalize(domain)).hasValue(domain.toLowerCase());
     }
 
+    @Test
+    @DisplayName("The same server has one name only: without the default port, and without leading zeros")
+    void canonicalPort() {
+        assertThat(FederationDomain.normalize("a.example:443")).hasValue("a.example");
+        assertThat(FederationDomain.normalize("a.example:0443")).hasValue("a.example");
+        assertThat(FederationDomain.normalize("a.example:08080")).hasValue("a.example:8080");
+    }
+
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {

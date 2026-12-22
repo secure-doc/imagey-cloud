@@ -18,8 +18,8 @@ package cloud.imagey.domain.user;
 
 import static cloud.imagey.domain.token.TokenService.ONE_DAY;
 
-import java.io.IOException;
 import java.util.List;
+import java.util.stream.Stream;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -51,6 +51,8 @@ import cloud.imagey.infrastructure.ResourceForbiddenException;
 public class UserService {
 
     private static final Logger LOG = LogManager.getLogger(UserService.class);
+    private static final int LOCKS = 64;
+
     @Inject
     private TokenService tokenService;
     @Inject
@@ -65,6 +67,8 @@ public class UserService {
     private DocumentRepository documentRepository;
     @Inject
     private RegistrationSettings registrationSettings;
+    @Inject
+    private VerificationLimits verificationLimits;
     @Inject
     private Provider<DomainName> currentDomain;
     @Inject
@@ -89,19 +93,30 @@ public class UserService {
     @ConfigProperty(name = "mail.registration.action")
     private String registrationAction;
 
-    public AuthenticationStatus startAuthenticationProcess(Email email) {
-        LOG.info("authentiation starting...");
+    // Per instance: this server runs as one instance.
+    private final Object[] registrationLocks = Stream.generate(Object::new).limit(LOCKS).toArray();
+
+    /**
+     * Mails a link to {@code email}: a login link if there is an account for it, otherwise a registration link.
+     *
+     * @param client the network address of the client, to limit its requests
+     * @throws ResourceForbiddenException if there is no account and nobody can register on their own here
+     */
+    public void startAuthenticationProcess(Email email, String client) {
         DomainName domain = currentDomain.get();
         if (!allowedUrls.contains(domain)) {
-            throw new ValidationException("Invalid client URL: " + domain.value());
+            throw new ValidationException("Verification refused: unknown client URL");
         }
+        if (email == null || !email.isMailbox()) {
+            throw new ValidationException("Verification refused: no valid address");
+        }
+        verificationLimits.require(email, client);
 
         boolean registered = userMappingService.findUserId(email)
             .map(User::new)
             .filter(userRepository::isRegistered)
             .isPresent();
         if (registered) {
-            LOG.info("User exists");
             Token token = tokenService.generateLoginToken(email, ONE_DAY);
             String link = domain.value() + "/authentications/" + token.token();
             mailService.send(email, new EmailTemplate(
@@ -111,13 +126,11 @@ public class UserService {
                 loginBody,
                 new EmailAction(loginAction, link)
             ).formatted(domain.getAppName()));
-            return AuthenticationStatus.AUTHENTICATION_STARTED;
+            LOG.debug("Login mail sent");
         } else {
             if (!registrationSettings.allowsSelfRegistration()) {
-                LOG.info("User does not exist and self-registration is off");
-                throw new ResourceForbiddenException("Registration is not possible on this server");
+                throw new ResourceForbiddenException("Verification refused: no account, and self-registration is off");
             }
-            LOG.info("User does not exist, starting registration...");
             Token token = tokenService.generateRegistrationToken(email, ONE_DAY);
             String link = domain.value() + "/registrations/" + token.token();
             mailService.send(email, new EmailTemplate(
@@ -127,7 +140,7 @@ public class UserService {
                 registrationBody,
                 new EmailAction(registrationAction, link)
             ).formatted(domain.getAppName()));
-            return AuthenticationStatus.REGISTRATION_STARTED;
+            LOG.debug("Registration mail sent");
         }
     }
 
@@ -143,13 +156,36 @@ public class UserService {
         try {
             userRepository.persist(user);
         } catch (ResourceConflictException e) {
-            LOG.info("Account {} already exists, nothing to do.", user.id().id());
+            LOG.debug("The account exists already");
         }
     }
 
-    public void register(UserRegistration registration) throws IOException {
+    /**
+     * Stores the keys and the first documents of a new user. The main public key comes last, because it makes the
+     * account a registered one (see {@link UserRepository#isRegistered}): after a failure halfway the user can
+     * register again, and what is left of the first attempt gets overwritten.
+     *
+     * @throws ResourceConflictException if the account is registered already
+     */
+    public void register(UserRegistration registration) {
         User user = new User(registration.userId());
-        userRepository.storePublicKey(user, new Kid("0"), registration.mainPublicKey());
+        synchronized (lockFor(user)) {
+            if (userRepository.isRegistered(user)) {
+                throw new ResourceConflictException("Registration refused: the account is registered already");
+            }
+            storeDocuments(user, registration);
+            storeDevice(user, registration);
+            userRepository.storePublicKey(user, new Kid("0"), registration.mainPublicKey());
+        }
+        LOG.debug("Account registered");
+    }
+
+    // Two registrations at the same time would mix their documents
+    private Object lockFor(User user) {
+        return registrationLocks[Math.floorMod(user.hashCode(), registrationLocks.length)];
+    }
+
+    private void storeDevice(User user, UserRegistration registration) {
         deviceRepository.storeDevicePublicKey(user, registration.deviceId(), registration.devicePublicKey());
         deviceRepository.storeEncryptedPrivateKey(
             user,
@@ -160,7 +196,9 @@ public class UserService {
         if (registration.deviceInfo() != null) {
             deviceRepository.storeDeviceInfo(user, registration.deviceId(), registration.deviceInfo());
         }
+    }
 
+    private void storeDocuments(User user, UserRegistration registration) {
         // Settings always lives under the user's own userId as document id (see DocumentResource
         // path conventions elsewhere); documentList/chatList/profile get their ids from the client
         // (see AuthenticationService.ts), which generates them up front so it can wire up
@@ -176,10 +214,6 @@ public class UserService {
     // file name, matching how DocumentRepository.findDocumentKey/persist are keyed everywhere else.
     private void persistDocument(User user, DocumentId documentId, EncryptedContent metadata, EncryptedSharedKey key) {
         documentRepository.persist(user, documentId, metadata);
-        documentRepository.create(user, documentId, key);
-    }
-
-    public enum AuthenticationStatus {
-        REGISTRATION_STARTED, AUTHENTICATION_STARTED
+        documentRepository.replaceKey(user, documentId, key);
     }
 }

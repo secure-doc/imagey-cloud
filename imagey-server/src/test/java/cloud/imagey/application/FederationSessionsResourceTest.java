@@ -17,10 +17,14 @@
 package cloud.imagey.application;
 
 import static jakarta.ws.rs.client.ClientBuilder.newClient;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.commons.io.FileUtils.copyDirectory;
 import static org.apache.commons.io.FileUtils.deleteQuietly;
+import static org.assertj.core.api.Assertions.as;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.InstanceOfAssertFactories.DURATION;
+import static org.assertj.core.api.InstanceOfAssertFactories.type;
 
 import java.io.File;
 import java.io.IOException;
@@ -28,7 +32,10 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -39,7 +46,9 @@ import jakarta.inject.Inject;
 import jakarta.json.Json;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonObjectBuilder;
+import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.client.Entity;
 import jakarta.ws.rs.client.Invocation;
@@ -58,6 +67,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 
 import cloud.imagey.ForeignServer;
 import cloud.imagey.UserFactory;
+import cloud.imagey.application.authentication.FederationBodyLimitFilter;
 import cloud.imagey.domain.contact.ContactExchange;
 import cloud.imagey.domain.contact.ContactRepository;
 import cloud.imagey.domain.contact.ContactStatus;
@@ -68,6 +78,7 @@ import cloud.imagey.domain.mail.Email;
 import cloud.imagey.domain.token.TokenService;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.domain.user.UserMappingService;
+import cloud.imagey.infrastructure.TooManyRequestsException;
 import cloud.imagey.junit.GreenMail;
 
 // ADR 0013 decisions 2-5: the exchange of the assertion of a foreign server (ForeignServer, whose key
@@ -150,6 +161,7 @@ public class FederationSessionsResourceTest {
         failures.add(post(body(ForeignServer.assertion(bob.address()), "garbage")));
         failures.add(post(body("garbage", null)));
         failures.add(post("{}"));
+        failures.add(post(body(unsigned("{\"iss\":\"foreign.test\",\"aud\":[null]}"), null)));
         failures.add(post(body(ForeignServer.assertion(bob.address()), "")));
         failures.add(post(body(ForeignServer.assertion(bob.address()), "x".repeat(5000))));
         failures.add(post(body(ForeignServer.assertion(c -> c.subject(bob.address()).issuer("unknown.example")), null)));
@@ -165,6 +177,22 @@ public class FederationSessionsResourceTest {
         }
         assertThat(bodies).containsExactly("{}");
         assertThat(headers).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("A body that is not the expected JSON is a 400, not an error of the server")
+    void malformedBody() {
+        for (String json: List.of("null", "[]", "{", "5", "{\"assertion\":5}", "{\"assertion\":{}}", "{\"assertion\":[\"a\"]}",
+            "{\"assertion\":true}")) {
+
+            assertThat(post(json).getStatus()).as(json).isEqualTo(400);
+        }
+    }
+
+    @Test
+    @DisplayName("A body larger than any session request is refused before it is read")
+    void bodyTooLarge() {
+        assertThat(post(body("x".repeat(20_000), null)).getStatus()).isEqualTo(413);
     }
 
     @Test
@@ -198,16 +226,33 @@ public class FederationSessionsResourceTest {
     }
 
     @Test
-    @DisplayName("Over the limit per client address the answer is 429 with Retry-After, for another address it is not")
+    @DisplayName("Federation off: the answer is 404 without reading the body")
+    void bodyNotReadWhenDisabled() throws Exception {
+        FederationBodyLimitFilter filter = new FederationBodyLimitFilter();
+        set(filter, "settings", new FederationSettings(false));
+        List<Object> statuses = new ArrayList<>();
+        ServletResponse response = (HttpServletResponse) Proxy.newProxyInstance(
+            FederationSessionsResourceTest.class.getClassLoader(), new Class<?>[] {HttpServletResponse.class},
+            (proxy, method, args) -> "setStatus".equals(method.getName()) ? record(statuses, args[0]) : null);
+
+        // the request has no body to read and there is no chain to call: both would fail
+        filter.doFilter(request("203.0.113.7"), response, null);
+
+        assertThat(statuses).containsExactly(404);
+    }
+
+    @Test
+    @DisplayName("Over the limit per client address the request is refused, for another address it is not")
     void rateLimited() throws Exception {
         FederationResource resource = resource(new FederationSettings(true), 2);
 
         assertThat(resource.sessions(null, request("203.0.113.7")).getStatus()).isEqualTo(401);
         assertThat(resource.sessions(null, request("203.0.113.7")).getStatus()).isEqualTo(401);
-        Response limited = resource.sessions(null, request("203.0.113.7"));
 
-        assertThat(limited.getStatus()).isEqualTo(429);
-        assertThat(Long.parseLong(limited.getHeaderString("Retry-After"))).isBetween(1L, 60L);
+        assertThatThrownBy(() -> resource.sessions(null, request("203.0.113.7")))
+            .asInstanceOf(type(TooManyRequestsException.class))
+            .extracting(TooManyRequestsException::retryAfter, as(DURATION))
+            .isBetween(Duration.ofSeconds(1), Duration.ofMinutes(1));
         assertThat(resource.sessions(null, request("203.0.113.8")).getStatus()).isEqualTo(401);
     }
 
@@ -224,6 +269,9 @@ public class FederationSessionsResourceTest {
         set(resource, "settings", settings);
         set(resource, "verifier", new FederationAssertionVerifier(settings, null, null));
         set(resource, "clock", Clock.systemUTC());
+        ClientAddressProvider clientAddress = new ClientAddressProvider();
+        set(clientAddress, "settings", settings);
+        set(resource, "clientAddress", clientAddress);
         return resource;
     }
 
@@ -233,10 +281,37 @@ public class FederationSessionsResourceTest {
         f.set(target, value);
     }
 
-    private static HttpServletRequest request(String remoteAddress) {
+    @Test
+    @DisplayName("Behind a proxy that adds its own X-Forwarded-For line, a forged one does not get around the limit")
+    void rateLimitedDespiteForgedForwardedFor() throws Exception {
+        FederationResource resource = resource(new FederationSettings(true), 1);
+
+        assertThat(resource.sessions(null, request("127.0.0.1", "198.51.100.1", "203.0.113.7")).getStatus()).isEqualTo(401);
+        assertThatThrownBy(() -> resource.sessions(null, request("127.0.0.1", "198.51.100.2", "203.0.113.7")))
+            .isInstanceOf(TooManyRequestsException.class);
+    }
+
+    private static Object record(List<Object> values, Object value) {
+        values.add(value);
+        return null;
+    }
+
+    // The part of an assertion that anybody can write
+    private static String unsigned(String claims) {
+        Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+        return encoder.encodeToString("{\"alg\":\"ES256\",\"typ\":\"fed-assertion+jwt\",\"kid\":\"k\"}".getBytes(UTF_8))
+            + "." + encoder.encodeToString(claims.getBytes(UTF_8)) + "." + encoder.encodeToString(new byte[64]);
+    }
+
+    private static HttpServletRequest request(String remoteAddress, String... forwardedFor) {
         return (HttpServletRequest) Proxy.newProxyInstance(
             FederationSessionsResourceTest.class.getClassLoader(), new Class<?>[] {HttpServletRequest.class},
-            (proxy, method, args) -> "getRemoteAddr".equals(method.getName()) ? remoteAddress : null);
+            (proxy, method, args) -> switch (method.getName()) {
+                case "getRemoteAddr" -> remoteAddress;
+                case "getHeader" -> forwardedFor.length == 0 ? null : forwardedFor[0];
+                case "getHeaders" -> Collections.enumeration(List.of(forwardedFor));
+                default -> null;
+            });
     }
 
     private static String userId(Response response) {

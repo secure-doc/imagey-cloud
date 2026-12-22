@@ -17,14 +17,18 @@
 package cloud.imagey.domain.contact;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.Set;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Event;
 import jakarta.inject.Inject;
+import jakarta.validation.ValidationException;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import cloud.imagey.domain.document.DocumentId;
 import cloud.imagey.domain.document.DocumentRepository;
@@ -32,11 +36,15 @@ import cloud.imagey.domain.push.MessagePayload;
 import cloud.imagey.domain.push.PushEvent;
 import cloud.imagey.domain.user.User;
 import cloud.imagey.infrastructure.ResourceNotFoundException;
+import cloud.imagey.infrastructure.TooManyRequestsException;
+import cloud.imagey.infrastructure.federation.RateLimiter;
 
 @ApplicationScoped
 public class MessageService {
 
     private static final Logger LOG = LogManager.getLogger(MessageService.class);
+    private static final int MAX_LIMITED_USERS = 10_000;
+    private static final Duration LIMIT_WINDOW = Duration.ofMinutes(1);
 
     @Inject
     private MessageRepository messageRepository;
@@ -45,9 +53,17 @@ public class MessageService {
     @Inject
     private ContactService contactService;
     @Inject
-    private Event<Message> messageEvent;
+    private Event<MessageSent> messageEvent;
     @Inject
     private Event<PushEvent> pushEvent;
+    @Inject
+    @ConfigProperty(name = "chat.messages.per-minute", defaultValue = "120")
+    private int messagesPerMinute;
+    @Inject
+    private Clock clock;
+
+    // Per instance: this server runs as one instance.
+    private final RateLimiter rateLimiter = new RateLimiter(MAX_LIMITED_USERS);
 
     public Message sendMessage(
         User owner, DocumentId chatId, User sender, MessageContent encryptedContent, Set<User> notify)
@@ -61,13 +77,24 @@ public class MessageService {
         // invitee of an accepted exchange naming exactly this chat (ADR 0015 decision 4).
         if (!documentRepository.documentExists(owner, chatId)
             && !contactService.isProvisionalChatMember(owner, chatId, sender)) {
-            throw new ResourceNotFoundException(
-                "Chat " + chatId.id() + " does not exist for " + owner.id().id() + ".");
+            throw new ResourceNotFoundException("Message refused: unknown chat");
         }
+        if (encryptedContent.value().isBlank()) {
+            throw new ValidationException("Message refused: no content");
+        }
+        requireWithinLimit(sender);
         Message message = messageRepository.persist(owner, chatId, sender, encryptedContent);
-        messageEvent.fire(message);
+        messageEvent.fire(new MessageSent(owner, chatId));
         firePushEvents(owner, chatId, sender, message.id(), notify);
+        LOG.debug("Message stored");
         return message;
+    }
+
+    // A sender may be a guest of another server, and the messages take up the space of the chat's owner
+    private void requireWithinLimit(User sender) {
+        rateLimiter.tryAcquire(sender.id().id(), messagesPerMinute, LIMIT_WINDOW, clock.instant()).ifPresent(wait -> {
+            throw new TooManyRequestsException("Message refused: too many messages of this user", wait);
+        });
     }
 
     // ADR 0020 decision 4: the client asserts who to notify, but only recipients that already pass
@@ -84,7 +111,7 @@ public class MessageService {
                 || contactService.isProvisionalChatMember(owner, chatId, recipient)) {
                 pushEvent.fireAsync(new PushEvent(recipient, new MessagePayload(owner, chatId, messageId)));
             } else {
-                LOG.debug("Skipping push notification to {}: not a member of chat {}", recipient, chatId);
+                LOG.debug("Push notification skipped: the recipient is no member of the chat");
             }
         }
     }

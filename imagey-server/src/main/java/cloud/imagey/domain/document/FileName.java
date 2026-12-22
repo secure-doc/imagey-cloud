@@ -16,11 +16,12 @@
  */
 package cloud.imagey.domain.document;
 
-import static cloud.imagey.infrastructure.common.StorageKeys.requireSegment;
+import static cloud.imagey.infrastructure.common.StorageKeys.requireId;
 
+/** The name of a file within a document, a random UUID that the client generates. The original name is part of the metadata. */
 public record FileName(String name) {
 
     public FileName {
-        requireSegment(name, "file name");
+        requireId(name, "file name");
     }
 }

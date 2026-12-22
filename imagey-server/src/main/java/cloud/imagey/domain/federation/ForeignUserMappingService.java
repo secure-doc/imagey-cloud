@@ -27,11 +27,15 @@ import javax.crypto.spec.SecretKeySpec;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.validation.ValidationException;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import cloud.imagey.domain.mail.Email;
 import cloud.imagey.domain.user.UserId;
+import cloud.imagey.infrastructure.federation.FederationDomain;
 import cloud.imagey.infrastructure.storage.BlobStore;
 
 /**
@@ -44,10 +48,14 @@ import cloud.imagey.infrastructure.storage.BlobStore;
 @ApplicationScoped
 public class ForeignUserMappingService {
 
+    private static final Logger LOG = LogManager.getLogger(ForeignUserMappingService.class);
     private static final String PREFIX = "index/foreign/";
 
     @Inject
     private BlobStore blobStore;
+
+    @Inject
+    private FederationSettings settings;
 
     @Inject
     @ConfigProperty(name = "user.mapping.secret")
@@ -56,6 +64,23 @@ public class ForeignUserMappingService {
     /** The id of {@code address} at {@code domain} (normalized {@code host[:port]}), if it was ever registered. */
     public Optional<UserId> find(String domain, Email address) {
         return blobStore.get(PREFIX + hash(domain, address)).map(stored -> toUserId(stored.content()));
+    }
+
+    /**
+     * The id of the Foreign Principal that a local user names, created if there is none yet. The values are as
+     * the client sent them.
+     */
+    public UserId registerPrincipal(String domain, String address) {
+        String server = FederationDomain.normalize(domain)
+            .orElseThrow(() -> new ValidationException("Foreign principal refused: the domain is no server"));
+        if (settings.ownDomains().contains(server)) {
+            throw new ValidationException("Foreign principal refused: the domain is this server");
+        }
+        Email email = FederationAddress.parse(address)
+            .orElseThrow(() -> new ValidationException("Foreign principal refused: no valid address"));
+        UserId id = register(server, email);
+        LOG.debug("Foreign principal registered");
+        return id;
     }
 
     /** The id of {@code address} at {@code domain}, created on first use. Idempotent, also across instances. */

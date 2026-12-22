@@ -16,8 +16,9 @@ export type { Nonce };
 export type EncryptedRecoveryKey = string;
 
 export enum RegistrationResult {
-  RegistrationStarted,
-  AuthenticationStarted,
+  // A login or a registration link; the server does not tell which.
+  MailSent,
+  TooManyRequests,
   ServiceUnavailable,
   // 403: this server creates no account for an unknown address (registration.mode
   // invite or closed); the client cannot tell which of the two.
@@ -207,14 +208,12 @@ export const authenticationService = {
   },
   startAuthentication: async (email: Email): Promise<RegistrationResult> => {
     try {
-      const response =
-        await authenticationRepository.startAuthentication(email);
-      return response.status === 201
-        ? Promise.resolve(RegistrationResult.RegistrationStarted)
-        : response.status === 202
-          ? Promise.resolve(RegistrationResult.AuthenticationStarted)
-          : Promise.reject(RegistrationResult.Error);
+      await authenticationRepository.startAuthentication(email);
+      return RegistrationResult.MailSent;
     } catch (e) {
+      if (e === ResponseError.TOO_MANY_REQUESTS) {
+        return Promise.resolve(RegistrationResult.TooManyRequests);
+      }
       if (e === ResponseError.SERVICE_UNAVAILABLE) {
         return Promise.resolve(RegistrationResult.ServiceUnavailable);
       }

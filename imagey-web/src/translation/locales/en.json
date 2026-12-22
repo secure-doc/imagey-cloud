@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Too many mails were requested. Please use the link in the latest mail or try again later.": "Too many mails were requested. Please use the link in the latest mail or try again later.",
+    "We have sent you a mail with a link to continue.": "We have sent you a mail with a link to continue.",
     "{{browser}} on {{os}}": "{{browser}} on {{os}}",
     "{{name}} cannot be played in the browser": "{{name}} cannot be played in the browser",
     "{{name}} is ready": "{{name}} is ready",
@@ -93,7 +95,6 @@
     "Loading...": "Loading...",
     "Login via Device Key": "Login via Device Key",
     "Mail server is currently unavailable": "Mail server is currently unavailable",
-    "Mail with login link was sent": "Mail with login link was sent",
     "May add content": "May add content",
     "Name": "Name",
     "New contact request": "New contact request",
@@ -128,7 +129,6 @@
     "Profile": "Profile",
     "Profile saved": "Profile saved",
     "Registered on {{date}}": "Registered on {{date}}",
-    "Registration Mail with verification link was sent": "Registration Mail with verification link was sent",
     "Rename device": "Rename device",
     "Retry": "Retry",
     "Save": "Save",

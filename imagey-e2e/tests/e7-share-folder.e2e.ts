@@ -1,14 +1,17 @@
 import { readFile } from "node:fs/promises";
 import { test, expect } from "./support/fixtures";
 import {
+  chooseFromAddMenu,
   connectedPair,
   createFolder,
   expectImageLoaded,
   imagePath,
   inviteNewUser,
+  leaveFolder,
   login,
   openChat,
   openChats,
+  openFolder,
   registerUser,
   uploadImageHere,
 } from "./support/users";
@@ -23,18 +26,15 @@ test("E7: bob reads a folder alice shared with him", async ({ browser }) => {
 
   await alice.page.getByRole("link", { name: "Images" }).click();
   await createFolder(alice.page, "Urlaub");
-  await alice.page.getByAltText("Urlaub").click({ force: true });
+  await openFolder(alice.page, "Urlaub");
   await uploadImageHere(alice.page, topImage);
   await createFolder(alice.page, "Tag 1");
-  await alice.page.getByAltText("Tag 1").click({ force: true });
+  await openFolder(alice.page, "Tag 1");
   await uploadImageHere(alice.page, nestedImage);
-  await alice.page.getByRole("button", { name: "back-button" }).click();
+  await leaveFolder(alice.page, "Tag 1");
 
   // Share "Urlaub" read-only with bob.
-  // Until the folder is loaded the button has no menu.
-  await expect(alice.page.locator("text='Upload Document'")).toBeAttached();
-  await alice.page.locator("*[aria-label='add-menu']").click();
-  await alice.page.getByText("Share folder", { exact: true }).click();
+  await chooseFromAddMenu(alice.page, "Share folder");
   await alice.page.getByLabel("Contact").selectOption({ label: bob.name });
   await alice.page.getByRole("button", { name: "Share", exact: true }).click();
   await expect(alice.page.getByRole("dialog")).toHaveCount(0);
@@ -50,7 +50,7 @@ test("E7: bob reads a folder alice shared with him", async ({ browser }) => {
   await expect(bob.page.locator("*[aria-label='add-menu']")).toHaveCount(0);
 
   // The sub-folder and the image in it.
-  await bob.page.getByAltText("Tag 1").click({ force: true });
+  await openFolder(bob.page, "Tag 1");
   await expectImageLoaded(bob.page.getByAltText(nestedImage));
   await bob.page.getByAltText(nestedImage).click();
   await expectImageLoaded(bob.page.getByAltText(nestedImage));
@@ -87,13 +87,11 @@ test("E7: bob contributes to a folder alice shared, alice and carol see it", asy
 
   await alice.page.getByRole("link", { name: "Images" }).click();
   await createFolder(alice.page, "Urlaub");
-  await alice.page.getByAltText("Urlaub").click({ force: true });
+  await openFolder(alice.page, "Urlaub");
   await createFolder(alice.page, "Tag 1");
 
   const share = async (contact: string, contributions: boolean) => {
-    await expect(alice.page.locator("text='Upload Document'")).toBeAttached();
-    await alice.page.locator("*[aria-label='add-menu']").click();
-    await alice.page.getByText("Share folder", { exact: true }).click();
+    await chooseFromAddMenu(alice.page, "Share folder");
     await alice.page.getByLabel("Contact").selectOption({ label: contact });
     if (contributions) {
       await alice.page.getByLabel("May add content").check({ force: true });
@@ -108,20 +106,20 @@ test("E7: bob contributes to a folder alice shared, alice and carol see it", asy
   await openChats(bob.page);
   await openChat(bob.page, "Alice");
   await bob.page.getByRole("button", { name: "Open" }).click();
-  await bob.page.getByAltText("Tag 1").click({ force: true });
+  await openFolder(bob.page, "Tag 1");
   await uploadImageHere(bob.page, image);
 
   // Alice reads what bob contributed to her folder.
-  await alice.page.getByAltText("Tag 1").click({ force: true });
+  await openFolder(alice.page, "Tag 1");
   await expectImageLoaded(alice.page.getByAltText(image));
-  await alice.page.getByRole("button", { name: "back-button" }).click();
+  await leaveFolder(alice.page, "Tag 1");
 
   // Carol reads it through alice's read-only share: bob's image, then Tag 1, then Urlaub.
   await share("Carol", false);
   await openChats(carol.page);
   await openChat(carol.page, "Alice");
   await carol.page.getByRole("button", { name: "Open" }).click();
-  await carol.page.getByAltText("Tag 1").click({ force: true });
+  await openFolder(carol.page, "Tag 1");
   await expectImageLoaded(carol.page.getByAltText(image));
   // Her share is read-only, whatever bob may do in the same folder.
   await expect(carol.page.locator("*[aria-label='add-menu']")).toHaveCount(0);

@@ -216,7 +216,7 @@ class PushNotificationServiceTest {
         }
 
         @Override
-        public void deletePushSubscription(User user, DeviceId deviceId) {
+        public void deleteExpiredPushSubscription(User user, DeviceId deviceId, PushSubscription expired) {
             deleted.add(deviceId);
         }
     }
