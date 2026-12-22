@@ -17,6 +17,7 @@ import {
   useKey,
 } from "../contexts/FolderContext";
 import { isPlayableMedia } from "../document/mediaTypes";
+import { KeepSharedDocument } from "./KeepSharedDocument";
 
 interface SharedDocumentMessageProps {
   documentId: string;
@@ -238,6 +239,7 @@ export function SharedDocumentMessage({
           }
         />
         {openFileElement}
+        <KeepSharedDocument document={doc} accessPath={accessPath} />
       </div>
     );
   }
@@ -253,6 +255,7 @@ export function SharedDocumentMessage({
         className="responsive max"
         onClick={openImage}
       />
+      <KeepSharedDocument document={document} accessPath={accessPath} />
     </div>
   );
 }

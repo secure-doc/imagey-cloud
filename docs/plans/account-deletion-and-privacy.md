@@ -386,8 +386,8 @@ werden (§11).
 | D3 | Server: `adopt` + `moved-to.json` + `410`/`409` | D0 | erledigt (Abweichung: `Account-Deletion`-Header auf Lesezugriffen, `AccountDeletionNoticeFilter`; kein Polling von `status`) |
 | D4 | Frontend: Dialog „Konto löschen“ + Bildschirm für das gesperrte Konto | D1 | erledigt (Dialog, Sperrbildschirm, Pact) |
 | D5 | Frontend: Banner, automatische Übernahme, Umbiegen bei `409`/`410` | D3 | erledigt (Übernahme per `AccountDeletionWatcher`/`AdoptionService`; E2E-Abdeckung folgt in D7) |
-| D6 | Frontend: geteilte Inhalte kopieren, eigene Beiträge einhängen, „nicht mehr verfügbar“ | D1 | erledigt für geteilte Ordner (Kopie in „Mit mir geteilt“, Beiträge automatisch nach „Aus {Ordner}“ im Root); einzeln im Chat geteilte Dokumente und Gast-Banner offen; E2E in D7 |
-| D7 | E2E-Szenarien aus §9 | D2–D6 | teilweise: `e8-account-deletion.e2e.ts` (1:1-Übernahme, Abbruch in der Karenzzeit, Gruppe mit Übernahme/409, Ordnerkopie, Beitrag einhängen; Server A löscht nach 45 s). Offen: Kopie eines einzeln geteilten Dokuments, erneute Registrierung nach Purge |
+| D6 | Frontend: geteilte Inhalte kopieren, eigene Beiträge einhängen, „nicht mehr verfügbar“ | D1 | erledigt für geteilte Ordner (Kopie in „Mit mir geteilt“, Beiträge automatisch nach „Aus {Ordner}“ im Root); einzeln im Chat geteilte Dokumente (Button unter dem Dokument, `KeepSharedDocument`); Gast-Banner offen; E2E in D7 |
+| D7 | E2E-Szenarien aus §9 | D2–D6 | erledigt: `e8-account-deletion.e2e.ts` (1:1-Übernahme, Abbruch in der Karenzzeit, Gruppe mit Übernahme/409, Ordnerkopie, Beitrag einhängen, Kopie eines einzeln geteilten Bildes, erneute Registrierung nach Purge; Server A löscht nach 45 s) |
 | D8 | Öffentliche Seiten `/privacy`, `/imprint`, `/delete-account` + Texte pro Marke; Impressum ausgearbeitet als D8a in [imprint.md](imprint.md) | Angaben aus §11 | offen |
 | D9 | IONOS-Bucket nach ADR 0023 §8 einrichten: Versionierung, `ops/s3/lifecycle.json`, technischer Benutzer + `ops/s3/bucket-policy.json`; vorher `BlobStoreContractTest` gegen einen Test-Bucket bei IONOS | – | offen |
 | D10 | nginx-`logrotate` auf 7 Tage | – | offen |

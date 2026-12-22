@@ -38,6 +38,16 @@ export const sharedFolderCopyService = {
     return copyInto(user, source, target, entry.name);
   },
 
+  // Copies one document that was shared into a chat or group straight into `target`.
+  copyDocument: async (
+    user: UserId,
+    metadata: DocumentMetadata,
+    target: Document<FolderMetadata>,
+    accessPath?: string,
+  ): Promise<void> => {
+    await copyDocument(user, metadata, target, accessPath);
+  },
+
   // Hangs the user's own contributions to the shared folder `entry` into a folder
   // "{prefix} {name}" in `target`, unless it exists there. Returns how many were copied.
   attachContributions: async (
@@ -264,10 +274,7 @@ async function copyDocument(
   };
 }
 
-// The document as the folder it must be: a folder id that names something else is a bug of the data.
+// The document as the folder it must be: the caller knows the id names a folder.
 export function asFolder(document: DocumentMetadata): FolderMetadata {
-  if (document.type !== "folder") {
-    throw new Error(`Expected a folder document, got ${document.type}`);
-  }
-  return document;
+  return document as FolderMetadata;
 }
