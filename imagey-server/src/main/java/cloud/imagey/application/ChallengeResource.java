@@ -17,8 +17,10 @@
 package cloud.imagey.application;
 
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
+import static java.util.Optional.ofNullable;
 
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import jakarta.annotation.security.PermitAll;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -40,10 +42,8 @@ import org.apache.logging.log4j.Logger;
 import cloud.imagey.domain.authentication.ChallengeService;
 import cloud.imagey.domain.authentication.ChallengeService.ChallengeResponse;
 import cloud.imagey.domain.authentication.ChallengeSignature;
-import cloud.imagey.domain.token.DecodedToken;
 import cloud.imagey.domain.token.Token;
 import cloud.imagey.domain.token.TokenService;
-import cloud.imagey.domain.token.TokenService.TokenType;
 import cloud.imagey.domain.user.DeviceId;
 import cloud.imagey.domain.user.User;
 
@@ -77,15 +77,6 @@ public class ChallengeResource {
         return Response.status(Response.Status.CREATED).entity(challenge).build();
     }
 
-    private boolean isTrustedSessionOf(User user, Cookie session) {
-        return Optional.ofNullable(session)
-            .flatMap(cookie -> tokenService.decode(new Token(cookie.getValue())))
-            .filter(token -> token.isOfType(TokenType.AUTHENTICATION))
-            .filter(token -> user.id().id().equals(token.jwt().getSubject()))
-            .filter(DecodedToken::isTrusted)
-            .isPresent();
-    }
-
     @POST
     @PermitAll
     @Path("{deviceId}/authentications")
@@ -94,18 +85,31 @@ public class ChallengeResource {
         @PathParam("userId") User user,
         @PathParam("deviceId") DeviceId deviceId,
         @QueryParam("trusted") @DefaultValue("false") boolean trusted,
-        @QueryParam("rebind") @DefaultValue("false") boolean rebind,
+        @QueryParam("rebind") @DefaultValue("false") boolean rebinding,
         @CookieParam("token") Cookie session,
         ChallengeSignature signature) {
 
         challengeService.verifyChallenge(user, deviceId, signature);
 
         // Re-binding an existing session (ADR 0018) must not change whether it is trusted.
-        boolean trustedSession = rebind ? isTrustedSessionOf(user, session) : trusted;
-        // Debug only: in production this would record when which device signs in.
-        LOG.debug("Session issued for device {} (trusted: {}, rebind: {})", deviceId.id(), trustedSession, rebind);
+        boolean trustedSession = ofNullable(session)
+            .filter(onlyWhen(rebinding))
+            .map(Cookie::getValue)
+            .map(Token::new)
+            .map(token -> tokenService.isTrustedSessionOf(user, token))
+            .orElse(isTrustedSignIn(trusted, rebinding));
+        LOG.debug("Session issued for device {} (trusted: {}, rebind: {})", deviceId.id(), trustedSession, rebinding);
         return Response.ok()
                 .header("Set-Cookie", tokenService.authenticationCookie(user, trustedSession, Optional.of(deviceId)))
                 .build();
+    }
+
+    /** Re-binding without a current session is no sign-in, so it must not lead to a trusted session. */
+    private static boolean isTrustedSignIn(boolean trusted, boolean rebinding) {
+        return trusted && !rebinding;
+    }
+
+    private static <T> Predicate<T> onlyWhen(boolean condition) {
+        return p -> condition;
     }
 }

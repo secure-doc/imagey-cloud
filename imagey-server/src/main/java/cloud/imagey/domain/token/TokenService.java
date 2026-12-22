@@ -225,6 +225,15 @@ public class TokenService {
         }
     }
 
+    /** Whether {@code token} is a valid "keep me logged in" session (see {@link #TRUSTED_CLAIM}) of {@code user}. */
+    public boolean isTrustedSessionOf(User user, Token token) {
+        return decode(token)
+            .filter(decoded -> decoded.isOfType(TokenType.AUTHENTICATION))
+            .filter(decoded -> user.id().id().equals(decoded.jwt().getSubject()))
+            .filter(DecodedToken::isTrusted)
+            .isPresent();
+    }
+
     public Optional<DecodedToken> decode(Token token) {
         try {
             SignedJWT signedJWT = SignedJWT.parse(token.token());
