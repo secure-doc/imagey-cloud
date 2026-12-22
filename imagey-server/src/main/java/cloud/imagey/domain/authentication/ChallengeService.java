@@ -79,9 +79,17 @@ public class ChallengeService {
     private final Map<DeviceId, ChallengeContext> challenges = new ConcurrentHashMap<>();
 
     public ChallengeResponse createChallenge(User user, DeviceId deviceId) {
+        // Anyone may request a challenge, so only registered devices get one: otherwise made-up device
+        // ids could fill up the memory. Refused ids are not logged, because they are unchecked input.
         if (!userRepository.exists(user)) {
-            throw new ValidationException();
+            LOG.info("Challenge refused: unknown user");
+            throw new ValidationException("Unknown user");
         }
+        if (!deviceRepository.isRegistered(user, deviceId)) {
+            LOG.info("Challenge refused: unknown device");
+            throw new ValidationException("Unknown device");
+        }
+        removeExpiredChallenges();
         try {
             KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
             kpg.initialize(new ECGenParameterSpec("secp256r1"));
@@ -94,6 +102,7 @@ public class ChallengeService {
             Instant expiresAt = Instant.now().plus(expirationMinutes.get(), ChronoUnit.MINUTES);
 
             challenges.put(deviceId, new ChallengeContext(nonce, jwk, expiresAt));
+            LOG.debug("Challenge issued for device {}", deviceId.id());
 
             return new ChallengeResponse(nonce, jwk.toPublicJWK().toJSONObject());
         } catch (Exception e) {
@@ -102,17 +111,27 @@ public class ChallengeService {
         }
     }
 
+    /** Challenges that are never answered would otherwise stay in memory until the server restarts. */
+    private void removeExpiredChallenges() {
+        Instant now = Instant.now();
+        challenges.values().removeIf(challenge -> now.isAfter(challenge.expiresAt()));
+    }
+
     public void verifyChallenge(User user, DeviceId deviceId, ChallengeSignature challenge) {
         Optional<PublicKey> devicePublicKey = deviceRepository.loadDevicePublicKey(user, deviceId, new Kid("0"));
-        PublicKey publicKey = devicePublicKey.orElseThrow(ValidationException::new);
+        if (devicePublicKey.isEmpty()) {
+            LOG.info("Challenge answer refused: unknown user or device");
+            throw new ValidationException("Unknown user or device");
+        }
+        PublicKey publicKey = devicePublicKey.get();
         ChallengeContext context = challenges.remove(deviceId);
         if (context == null) {
-            LOG.warn("No challenge found for device {}", deviceId.id());
+            LOG.info("Challenge answer of device {} refused: no pending challenge", deviceId.id());
             throw new ValidationException("No Challenge found");
         }
         if (Instant.now().isAfter(context.expiresAt())) {
-            LOG.warn("Challenge expired for device {}", deviceId.id());
-            throw new ValidationException("No Challenge found");
+            LOG.info("Challenge answer of device {} refused: challenge expired", deviceId.id());
+            throw new ValidationException("Challenge expired");
         }
 
         try {
@@ -141,10 +160,14 @@ public class ChallengeService {
             String decryptedNonce = new String(plaintext, StandardCharsets.UTF_8);
 
             if (!context.nonce().equals(decryptedNonce)) {
+                LOG.warn("Challenge answer of device {} refused: wrong nonce", deviceId.id());
                 throw new ValidationException("Wrong challenge");
             }
         } catch (IllegalArgumentException | GeneralSecurityException | ParseException | JOSEException | java.security.ProviderException e) {
-            throw new ValidationException();
+            // Only the type: the message could contain parts of the key or the answer
+            LOG.warn("Challenge answer of device {} refused: does not match the device key ({})",
+                deviceId.id(), e.getClass().getSimpleName());
+            throw new ValidationException("Challenge answer does not match the device key");
         }
     }
 

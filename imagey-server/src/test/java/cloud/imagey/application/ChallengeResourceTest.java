@@ -156,6 +156,19 @@ public class ChallengeResourceTest {
     }
 
     @Test
+    @DisplayName("CreateChallenge fails for unknown device")
+    void createChallengeUnknownDevice() {
+        try (Response response = newClient()
+            .target("http://localhost:" + config.getHttpPort())
+            .path("users/mary@imagey.cloud/devices/unknown-device/challenges")
+            .request()
+            .header("Origin", "https://secure-doc.store")
+            .post(json(""))) {
+            assertThat(response.getStatus()).isEqualTo(BAD_REQUEST.getStatusCode());
+        }
+    }
+
+    @Test
     @DisplayName("VerifyChallenge fails for unknown user")
     void verifyChallengeUnknownUser() {
         try (Response response = newClient()
