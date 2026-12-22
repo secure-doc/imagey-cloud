@@ -49,6 +49,7 @@ import org.apache.meecrowave.Meecrowave;
 import org.apache.meecrowave.junit5.MonoMeecrowaveConfig;
 import org.apache.meecrowave.testing.ConfigurationInject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestTemplate;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -126,6 +127,12 @@ public class ContractTest {
     private Optional<DeviceId> sessionDevice = Optional.empty();
     // When the session's device challenge was answered (ADR 0024); empty like a session from an emailed link.
     private Optional<Instant> sessionAuthTime = Optional.empty();
+
+    // The next test class shares this server: it must not find an account that is still remembered as locked.
+    @AfterEach
+    void forgetLockedAccounts() {
+        accountService.clearCache();
+    }
 
     @BeforeEach
     void before(PactVerificationContext context) throws IOException {

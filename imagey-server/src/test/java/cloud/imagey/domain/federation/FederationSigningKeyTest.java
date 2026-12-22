@@ -78,7 +78,8 @@ class FederationSigningKeyTest {
         assertThat(new FederationSigningKey(store, SECRET).keyId()).isEqualTo(keyId);
 
         String stored = new String(store.get(FederationSigningKey.STORAGE_KEY).orElseThrow().content(), StandardCharsets.ISO_8859_1);
-        assertThat(stored).doesNotContain("\"d\"").doesNotContain("EC").doesNotContain(keyId);
+        // Only long needles: the ciphertext is random, so a short one like "EC" turns up in it by chance.
+        assertThat(stored).doesNotContain("\"kty\"").doesNotContain("\"crv\"").doesNotContain(keyId);
     }
 
     @Test
